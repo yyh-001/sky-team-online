@@ -33,7 +33,7 @@ const CAMERA_PRESETS: Array<{ id: CameraPreset; label: string; title: string }> 
   { id: 'cockpit', label: '全景', title: '驾驶舱全景视角 (快捷键 1)' },
   { id: 'console', label: '仪表', title: '中控仪表视角 (快捷键 2)' },
   { id: 'windshield', label: '舷窗', title: '前向舷窗视角 (快捷键 3)' },
-  { id: 'external', label: '机外', title: '雨夜微缩机场模型与客机视角，拖动鼠标可环绕欣赏 (快捷键 4)' },
+  { id: 'external', label: '机外', title: '3D 机外视角 · 拖动鼠标环绕欣赏机场空域与进近客机 (快捷键 4)' },
 ];
 
 const QUALITY_PRESETS: Array<{ id: QualityPreset; label: string; title: string }> = [
@@ -744,7 +744,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 color: '#7dd3fc',
               }}
             >
-              雨夜微缩模型展台 · 拖动画面可环绕欣赏机场与客机
+              3D 实景空域 · 拖动画面可 360° 环绕欣赏机场、地标与进近客机
             </div>
           )}
         </aside>

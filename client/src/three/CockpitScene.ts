@@ -169,13 +169,13 @@ export class CockpitScene {
   private currentFov = 48;
   private desiredFov = 48;
 
-  // 3rd-person External Grand Regional Museum Diorama / Airliner Chase Camera drag-orbit state
-  private desiredExternalYaw = 0.44;
-  private desiredExternalPitch = 0.36;
-  private desiredExternalDist = 104.0;
-  private currentExternalYaw = 0.44;
-  private currentExternalPitch = 0.36;
-  private currentExternalDist = 104.0;
+  // 3rd-person External Expansive Regional World / Airliner Chase Camera drag-orbit state
+  private desiredExternalYaw = 0.42;
+  private desiredExternalPitch = 0.28;
+  private desiredExternalDist = 96.0;
+  private currentExternalYaw = 0.42;
+  private currentExternalPitch = 0.28;
+  private currentExternalDist = 96.0;
   private lastWasLobby = true;
   private isDraggingOrbit = false;
   private dragLastX = 0;
@@ -303,7 +303,7 @@ export class CockpitScene {
     scene.environmentIntensity = 1.1;
     this.scene = scene;
 
-    const camera = new THREE.PerspectiveCamera(48, width / height, 0.08, 520);
+    const camera = new THREE.PerspectiveCamera(48, width / height, 0.08, 920);
     camera.position.copy(this.camPos);
     camera.lookAt(this.camTarget);
     this.camera = camera;
@@ -630,12 +630,12 @@ export class CockpitScene {
       if (isLobby !== this.lastWasLobby) {
         this.lastWasLobby = isLobby;
         if (isLobby) {
-          this.desiredExternalYaw = 0.44;
-          this.desiredExternalPitch = 0.36;
-          this.desiredExternalDist = 104.0;
-          this.currentExternalYaw = 0.44;
-          this.currentExternalPitch = 0.36;
-          this.currentExternalDist = 104.0;
+          this.desiredExternalYaw = 0.42;
+          this.desiredExternalPitch = 0.28;
+          this.desiredExternalDist = 96.0;
+          this.currentExternalYaw = 0.42;
+          this.currentExternalPitch = 0.28;
+          this.currentExternalDist = 96.0;
         } else {
           this.desiredExternalYaw = 0.56;
           this.desiredExternalPitch = 0.25;
@@ -804,10 +804,10 @@ export class CockpitScene {
     if (this.cameraPreset !== 'external') return;
     const gs = this.viewState.gameState;
     const isLobby = !gs || gs.phase === 'lobby';
-    const minDist = isLobby ? 18.0 : 8.0;
-    const maxDist = isLobby ? 165.0 : 145.0;
+    const minDist = isLobby ? 14.0 : 8.0;
+    const maxDist = isLobby ? 260.0 : 210.0;
     this.desiredExternalDist = THREE.MathUtils.clamp(
-      this.desiredExternalDist + ev.deltaY * (isLobby ? 0.055 : 0.032),
+      this.desiredExternalDist + ev.deltaY * (isLobby ? 0.068 : 0.036),
       minDist,
       maxDist
     );
@@ -921,8 +921,8 @@ export class CockpitScene {
         this.desiredExternalYaw -= dx * 0.0068;
         this.desiredExternalPitch = THREE.MathUtils.clamp(
           this.desiredExternalPitch + dy * 0.0052,
-          -0.16,
-          0.86
+          0.04,
+          0.94
         );
       }
       return;
@@ -1128,10 +1128,10 @@ export class CockpitScene {
       const cosP = Math.cos(this.currentExternalPitch);
 
       if (isLobby) {
-        // Pivot biased cleanly left (-16.0) so the ENTIRE Grand Regional Walnut Box (Mt Fuji / Thames / Fjord / Airport / Brass Plaque & Jet) frames right of Lobby card!
-        const pivotX = -16.0;
-        const pivotY = -7.2;
-        const pivotZ = -56.0;
+        // Expansive regional framing biased cleanly left (-8.0) so runway 34R, terminal, docked/departing jets, Tokyo Bay, Rainbow Bridge, Tokyo Tower & Mt. Fuji breathe across the open sky!
+        const pivotX = -8.0;
+        const pivotY = -6.8;
+        const pivotZ = -52.0;
         const cx = pivotX + Math.sin(yaw) * cosP * this.currentExternalDist;
         const cy = pivotY + Math.sin(this.currentExternalPitch) * this.currentExternalDist;
         const cz = pivotZ + Math.cos(yaw) * cosP * this.currentExternalDist;

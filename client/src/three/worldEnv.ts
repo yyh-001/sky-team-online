@@ -1,183 +1,178 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { AirportScenario, ClientGameState, WeatherType } from '../../../shared/types';
+import { createAirportTraffic, type AirportTrafficController } from './airportTraffic';
+import { createRegionalWorlds, type RegionalWorldController } from './regionalWorlds';
 import type { CockpitTextureBank } from './textures';
 
 interface AirportAtmosphere {
+  rwyNum: string;
   topColor: THREE.Color;
   midColor: THREE.Color;
   horizonColor: THREE.Color;
   groundColor: THREE.Color;
   sunColor: THREE.Color;
   sunDirection: THREE.Vector3;
+  skyTint: THREE.Color;
+  useAurora: boolean;
   cloudTint: THREE.Color;
   fogColor: THREE.Color;
   fogDensity: number;
   tarmacColor: THREE.Color;
   tarmacEmissive: THREE.Color;
   runwayEmissive: THREE.Color;
+  shoulderColor: THREE.Color;
   floodlightColor: THREE.Color;
   floodConeOpacity: number;
-  hedgeColor: THREE.Color;
-  showHedges: boolean;
-  rainIntensity: number;
-  snowIntensity: number;
+  terminalRoofColor: THREE.Color;
+  terminalRoofEmissive: THREE.Color;
   snowColor: THREE.Color;
-  aurora: boolean;
-  fuji: boolean;
-  londonBus: boolean;
 }
 
 const ATMOSPHERES: Record<string, AirportAtmosphere> = {
+  hnd: {
+    // 东京羽田 · Flagship Twilight Sakura Bay (deep indigo twilight + luminous violet-rose backlit cloud horizon + crisp cyan-amber harbor lights)
+    rwyNum: '34R',
+    topColor: new THREE.Color('#0c0a24'),
+    midColor: new THREE.Color('#23184a'),
+    horizonColor: new THREE.Color('#5a2d62'),
+    groundColor: new THREE.Color('#090d1f'),
+    sunColor: new THREE.Color('#ffbac8'),
+    sunDirection: new THREE.Vector3(-0.26, 0.24, -0.93).normalize(),
+    skyTint: new THREE.Color('#b88ec6'),
+    useAurora: false,
+    cloudTint: new THREE.Color('#6a457c'),
+    fogColor: new THREE.Color('#191736'),
+    fogDensity: 0.0021,
+    tarmacColor: new THREE.Color('#1c2238'),
+    tarmacEmissive: new THREE.Color('#0a0c20'),
+    runwayEmissive: new THREE.Color('#08091a'),
+    shoulderColor: new THREE.Color('#1a332d'),
+    floodlightColor: new THREE.Color('#ffbd78'),
+    floodConeOpacity: 0.4,
+    terminalRoofColor: new THREE.Color('#38485e'),
+    terminalRoofEmissive: new THREE.Color('#0c1e34'),
+    snowColor: new THREE.Color('#fbcfe8'),
+  },
   yul: {
-    // 蒙特利尔 · 雪夜运河: Crisp Canadian steel-blue winter twilight + snow-blanketed roofs/verges + icy St. Lawrence canal
+    // 蒙特利尔 · 雪夜运河
+    rwyNum: '24L',
     topColor: new THREE.Color('#071426'),
     midColor: new THREE.Color('#132c4c'),
-    horizonColor: new THREE.Color('#274f7d'),
+    horizonColor: new THREE.Color('#2a5586'),
     groundColor: new THREE.Color('#091628'),
     sunColor: new THREE.Color('#ffd396'),
-    sunDirection: new THREE.Vector3(-0.32, 0.34, -0.88).normalize(),
-    cloudTint: new THREE.Color('#4a6e96'),
-    fogColor: new THREE.Color('#10233d'),
-    fogDensity: 0.0032,
+    sunDirection: new THREE.Vector3(-0.32, 0.3, -0.9).normalize(),
+    skyTint: new THREE.Color('#80aad8'),
+    useAurora: false,
+    cloudTint: new THREE.Color('#50749c'),
+    fogColor: new THREE.Color('#122640'),
+    fogDensity: 0.0026,
     tarmacColor: new THREE.Color('#223248'),
     tarmacEmissive: new THREE.Color('#081322'),
     runwayEmissive: new THREE.Color('#07111e'),
+    shoulderColor: new THREE.Color('#cadcf0'),
     floodlightColor: new THREE.Color('#ffc470'),
-    floodConeOpacity: 0.36,
-    hedgeColor: new THREE.Color('#355c58'),
-    showHedges: true,
-    rainIntensity: 0.28,
-    snowIntensity: 0.82,
+    floodConeOpacity: 0.38,
+    terminalRoofColor: new THREE.Color('#475569'),
+    terminalRoofEmissive: new THREE.Color('#122236'),
     snowColor: new THREE.Color('#e2f2ff'),
-    aurora: false,
-    fuji: false,
-    londonBus: false,
   },
   lhr: {
-    // 伦敦 · 浓雾雨夜: Moody British emerald-slate rain fog + heavy slanting downpour + crimson double-deckers + hazy sodium-orange cones
-    topColor: new THREE.Color('#040a0e'),
-    midColor: new THREE.Color('#0d1c22'),
-    horizonColor: new THREE.Color('#1f3b42'),
-    groundColor: new THREE.Color('#050c10'),
+    // 伦敦希思罗 · 泰晤士雾雨夜
+    rwyNum: '27R',
+    topColor: new THREE.Color('#050c12'),
+    midColor: new THREE.Color('#0f2028'),
+    horizonColor: new THREE.Color('#23424a'),
+    groundColor: new THREE.Color('#060d12'),
     sunColor: new THREE.Color('#ffaa50'),
-    sunDirection: new THREE.Vector3(0.28, 0.28, -0.92).normalize(),
-    cloudTint: new THREE.Color('#27434a'),
-    fogColor: new THREE.Color('#13252c'),
-    fogDensity: 0.0052,
-    tarmacColor: new THREE.Color('#131b24'),
-    tarmacEmissive: new THREE.Color('#04080e'),
-    runwayEmissive: new THREE.Color('#04070c'),
-    floodlightColor: new THREE.Color('#ff9632'),
-    floodConeOpacity: 0.48,
-    hedgeColor: new THREE.Color('#143e2b'),
-    showHedges: true,
-    rainIntensity: 0.84,
-    snowIntensity: 0.0,
+    sunDirection: new THREE.Vector3(0.28, 0.24, -0.92).normalize(),
+    skyTint: new THREE.Color('#6f949e'),
+    useAurora: false,
+    cloudTint: new THREE.Color('#2d4d54'),
+    fogColor: new THREE.Color('#142830'),
+    fogDensity: 0.0034,
+    tarmacColor: new THREE.Color('#141d28'),
+    tarmacEmissive: new THREE.Color('#050910'),
+    runwayEmissive: new THREE.Color('#05080e'),
+    shoulderColor: new THREE.Color('#1b3e29'),
+    floodlightColor: new THREE.Color('#ff9d42'),
+    floodConeOpacity: 0.46,
+    terminalRoofColor: new THREE.Color('#334155'),
+    terminalRoofEmissive: new THREE.Color('#0c1722'),
     snowColor: new THREE.Color('#cbd5e1'),
-    aurora: false,
-    fuji: false,
-    londonBus: true,
-  },
-  hnd: {
-    // 东京羽田 · 樱花霓虹雨夜湾: Deep indigo-violet sky + rose-magenta twilight horizon + Mt. Fuji + glowing Pink Sakura grove + Tokyo Bay harbor
-    topColor: new THREE.Color('#0c0822'),
-    midColor: new THREE.Color('#221445'),
-    horizonColor: new THREE.Color('#632964'),
-    groundColor: new THREE.Color('#0b091e'),
-    sunColor: new THREE.Color('#ffb4c2'),
-    sunDirection: new THREE.Vector3(-0.22, 0.28, -0.93).normalize(),
-    cloudTint: new THREE.Color('#5a3468'),
-    fogColor: new THREE.Color('#1b1336'),
-    fogDensity: 0.0028,
-    tarmacColor: new THREE.Color('#1a1b34'),
-    tarmacEmissive: new THREE.Color('#0c0a20'),
-    runwayEmissive: new THREE.Color('#09071a'),
-    floodlightColor: new THREE.Color('#ffa6b8'),
-    floodConeOpacity: 0.38,
-    hedgeColor: new THREE.Color('#233840'),
-    showHedges: true,
-    rainIntensity: 0.62,
-    snowIntensity: 0.0,
-    snowColor: new THREE.Color('#fbcfe8'),
-    aurora: false,
-    fuji: true,
-    londonBus: false,
   },
   osl: {
-    // 奥斯陆 · 北欧雪松暖木: Crisp sapphire fjord blue + 48 snow-dusted Nordic pines encircling plinth + warm Scandinavian timber trim + snowfall
-    topColor: new THREE.Color('#030c1f'),
-    midColor: new THREE.Color('#0c254a'),
-    horizonColor: new THREE.Color('#1d4e7d'),
-    groundColor: new THREE.Color('#051024'),
+    // 奥斯陆 · 北欧雪松暖木
+    rwyNum: '19R',
+    topColor: new THREE.Color('#030d20'),
+    midColor: new THREE.Color('#0e294e'),
+    horizonColor: new THREE.Color('#225888'),
+    groundColor: new THREE.Color('#061226'),
     sunColor: new THREE.Color('#ffd996'),
-    sunDirection: new THREE.Vector3(0.38, 0.3, -0.87).normalize(),
-    cloudTint: new THREE.Color('#2f5b85'),
-    fogColor: new THREE.Color('#0c2240'),
-    fogDensity: 0.0032,
+    sunDirection: new THREE.Vector3(0.36, 0.28, -0.88).normalize(),
+    skyTint: new THREE.Color('#84bce0'),
+    useAurora: true,
+    cloudTint: new THREE.Color('#34638f'),
+    fogColor: new THREE.Color('#0f2644'),
+    fogDensity: 0.0025,
     tarmacColor: new THREE.Color('#243852'),
     tarmacEmissive: new THREE.Color('#0a1a2e'),
     runwayEmissive: new THREE.Color('#0a1829'),
+    shoulderColor: new THREE.Color('#dceafa'),
     floodlightColor: new THREE.Color('#ffd37a'),
     floodConeOpacity: 0.4,
-    hedgeColor: new THREE.Color('#3b5f6c'),
-    showHedges: false,
-    rainIntensity: 0.04,
-    snowIntensity: 0.88,
+    terminalRoofColor: new THREE.Color('#c97c3b'),
+    terminalRoofEmissive: new THREE.Color('#5c2e0c'),
     snowColor: new THREE.Color('#f0f9ff'),
-    aurora: false,
-    fuji: false,
-    londonBus: false,
   },
   kef: {
-    // 雷克雅未克 · 极地极光冰原: Sweeping emerald-cyan Aurora Borealis + icy pale-cyan glazed runway + jagged volcanic basalt + arctic cyan floodlights
-    topColor: new THREE.Color('#010b12'),
-    midColor: new THREE.Color('#052830'),
-    horizonColor: new THREE.Color('#0e605c'),
-    groundColor: new THREE.Color('#03121a'),
+    // 雷克雅未克 · 极地极光冰原
+    rwyNum: '01',
+    topColor: new THREE.Color('#010c14'),
+    midColor: new THREE.Color('#062c34'),
+    horizonColor: new THREE.Color('#106864'),
+    groundColor: new THREE.Color('#03131c'),
     sunColor: new THREE.Color('#67e8f9'),
-    sunDirection: new THREE.Vector3(-0.15, 0.34, -0.92).normalize(),
-    cloudTint: new THREE.Color('#195d62'),
-    fogColor: new THREE.Color('#072830'),
-    fogDensity: 0.0026,
-    tarmacColor: new THREE.Color('#2c5870'),
-    tarmacEmissive: new THREE.Color('#10384c'),
-    runwayEmissive: new THREE.Color('#12465c'),
+    sunDirection: new THREE.Vector3(-0.15, 0.3, -0.94).normalize(),
+    skyTint: new THREE.Color('#92f2e4'),
+    useAurora: true,
+    cloudTint: new THREE.Color('#1c6468'),
+    fogColor: new THREE.Color('#092c34'),
+    fogDensity: 0.0022,
+    tarmacColor: new THREE.Color('#2a546a'),
+    tarmacEmissive: new THREE.Color('#10364a'),
+    runwayEmissive: new THREE.Color('#124458'),
+    shoulderColor: new THREE.Color('#283c4c'),
     floodlightColor: new THREE.Color('#7dd3fc'),
     floodConeOpacity: 0.42,
-    hedgeColor: new THREE.Color('#7fa3b8'),
-    showHedges: false,
-    rainIntensity: 0.02,
-    snowIntensity: 0.96,
+    terminalRoofColor: new THREE.Color('#3b566e'),
+    terminalRoofEmissive: new THREE.Color('#0e2f42'),
     snowColor: new THREE.Color('#cffafe'),
-    aurora: true,
-    fuji: false,
-    londonBus: false,
   },
   pbh: {
-    // 不丹帕罗 · 喜马拉雅金红暮谷: Dramatic crimson-amber Himalayan sunset + towering terraced cliffs both flanks + Bhutanese gold-crimson roofs
+    // 不丹帕罗 · 喜马拉雅金红暮谷
+    rwyNum: '15',
     topColor: new THREE.Color('#1c0c1c'),
-    midColor: new THREE.Color('#4f1e29'),
-    horizonColor: new THREE.Color('#b45334'),
+    midColor: new THREE.Color('#54222c'),
+    horizonColor: new THREE.Color('#c25d3b'),
     groundColor: new THREE.Color('#1d1016'),
     sunColor: new THREE.Color('#ffbd6b'),
-    sunDirection: new THREE.Vector3(0.22, 0.24, -0.94).normalize(),
-    cloudTint: new THREE.Color('#8c4338'),
-    fogColor: new THREE.Color('#3b1c22'),
-    fogDensity: 0.0026,
+    sunDirection: new THREE.Vector3(0.22, 0.22, -0.94).normalize(),
+    skyTint: new THREE.Color('#e89874'),
+    useAurora: false,
+    cloudTint: new THREE.Color('#964b3e'),
+    fogColor: new THREE.Color('#3f1f24'),
+    fogDensity: 0.0022,
     tarmacColor: new THREE.Color('#36282e'),
     tarmacEmissive: new THREE.Color('#1a0e10'),
     runwayEmissive: new THREE.Color('#140b0e'),
+    shoulderColor: new THREE.Color('#2b472b'),
     floodlightColor: new THREE.Color('#ffaa3b'),
     floodConeOpacity: 0.42,
-    hedgeColor: new THREE.Color('#274730'),
-    showHedges: false,
-    rainIntensity: 0.0,
-    snowIntensity: 0.2,
+    terminalRoofColor: new THREE.Color('#b45309'),
+    terminalRoofEmissive: new THREE.Color('#662808'),
     snowColor: new THREE.Color('#fde68a'),
-    aurora: false,
-    fuji: false,
-    londonBus: false,
   },
 };
 
@@ -208,40 +203,16 @@ interface RippleInstance {
   maxScale: number;
 }
 
-interface MovingRoadVehicle {
-  group: THREE.Group;
-  x: number;
-  zStart: number;
-  zEnd: number;
-  stopZ: number;
-  cycleSec: number;
-  phaseOffset: number;
-  pingPong: boolean;
-}
-
-interface MarshallerCrew {
-  leftArm: THREE.Group;
-  rightArm: THREE.Group;
-  phase: number;
-}
-
-interface WalkingPerson {
-  group: THREE.Group;
-  x0: number;
-  z0: number;
-  x1: number;
-  z1: number;
-  speed: number;
-  phase: number;
-}
-
 export class WorldEnvironment {
   public readonly root = new THREE.Group();
   private readonly bankGroup = new THREE.Group();
 
-  // 1. Midnight Museum Studio Sky Dome
+  // 1. Photographic 2048x1024 Backlit Cloud & Aurora Sky Dome (`r = 680` unconfined horizon!)
   private readonly skyMaterial: THREE.ShaderMaterial;
   private readonly skyUniforms: {
+    uSkyMap: { value: THREE.Texture };
+    uSkyPhotoMix: { value: number };
+    uSkyTint: { value: THREE.Color };
     uTopColor: { value: THREE.Color };
     uMidColor: { value: THREE.Color };
     uHorizonColor: { value: THREE.Color };
@@ -251,70 +222,66 @@ export class WorldEnvironment {
     uEmergencyTint: { value: number };
     uLightningFlash: { value: number };
     uWeatherDarken: { value: number };
+    uMoonAmount: { value: number };
     uTime: { value: number };
   };
+  private useAuroraSky = false;
+  private readonly targetSkyTint = new THREE.Color('#b88ec6');
   private readonly skyCaptureScene: THREE.Scene;
   private readonly skyCaptureMesh: THREE.Mesh;
   private readonly starPoints: THREE.Points;
   private readonly starMat: THREE.PointsMaterial;
   private readonly glideslopeInst: THREE.InstancedMesh;
-  private readonly glideslopeCount = 14;
+  private readonly glideslopeCount = 16;
 
-  // 2. Hero Floating Rainy-Night Museum Airport Diorama Plinth
+  // 2. Real-World Unconfined ICAO Multi-Runway Airfield Core + Delegated Regional World & Living Traffic
   private readonly runwayGroup = new THREE.Group();
-  private readonly brassPlaqueMat: THREE.MeshStandardMaterial;
+  private readonly regionalWorlds: RegionalWorldController;
+  private readonly airportTraffic: AirportTrafficController;
+
+  // Dynamic airport materials & swappable layout groups
+  private readonly welcomePlaqueMat: THREE.MeshStandardMaterial;
   private readonly terminalSignMat: THREE.MeshStandardMaterial;
-  private readonly hedgeMat: THREE.MeshStandardMaterial;
-  private readonly busBodyMat: THREE.MeshStandardMaterial;
+  private readonly holdSignMats: Array<{ code: string; mat: THREE.MeshStandardMaterial }> = [];
   private wetTarmacMat: THREE.MeshStandardMaterial | null = null;
   private rwyMat: THREE.MeshStandardMaterial | null = null;
+  private shoulderMat: THREE.MeshStandardMaterial | null = null;
+  private terminalRoofMat: THREE.MeshStandardMaterial | null = null;
   private highConeMat: THREE.ShaderMaterial | null = null;
   private streetConeMat: THREE.ShaderMaterial | null = null;
   private floodPoolMat: THREE.MeshBasicMaterial | null = null;
-  private regionalGroundMat: THREE.MeshStandardMaterial | null = null;
-  private hedgeInst: THREE.InstancedMesh | null = null;
-  private londonBusUpperDeck: THREE.Group | null = null;
-  private londonEyeWheel: THREE.Group | null = null;
-  private stLawrenceBarge: THREE.Group | null = null;
-  private readonly bridgeCars: THREE.Group[] = [];
-  private readonly lagoonSteamSprites: Array<{ sprite: THREE.Sprite; baseX: number; baseZ: number; phase: number }> = [];
 
-  // 6 Unmistakably Distinct Per-Airport Diorama Landmark Groups (only 1 active at a time!)
-  private readonly yulGroup = new THREE.Group();
-  private readonly lhrGroup = new THREE.Group();
-  private readonly hndGroup = new THREE.Group();
-  private readonly oslGroup = new THREE.Group();
-  private readonly kefGroup = new THREE.Group();
-  private readonly pbhGroup = new THREE.Group();
-  private readonly fujiGroup = new THREE.Group();
-  private readonly auroraGroup = new THREE.Group();
-  private readonly auroraMaterials: THREE.ShaderMaterial[] = [];
+  // Per-airport structural toggles (HND over-water pier + D-runway, LHR/OSL parallel, YUL/KEF crosswind, PBH Dzong layout!)
+  private readonly modernTerminalGroup = new THREE.Group();
+  private readonly pbhTerminalGroup = new THREE.Group();
+  private readonly modernLeftIndustrialGroup = new THREE.Group();
+  private readonly hndMarinePierGroup = new THREE.Group();
+  private readonly hndDRunwayGroup = new THREE.Group();
+  private readonly lhrParallelGroup = new THREE.Group();
+  private readonly oslParallelGroup = new THREE.Group();
+  private readonly crosswindRunwayGroup = new THREE.Group();
 
-  // Animated diorama elements
+  // Animated airfield elements
   private readonly rabbitSprites: THREE.Sprite[] = [];
   private readonly papiSprites: THREE.Sprite[] = [];
   private atcBeaconSprite: THREE.Sprite | null = null;
   private atcRadarPivot: THREE.Group | null = null;
   private readonly atcRedBeacons: THREE.Sprite[] = [];
-  private followMeBeacon: THREE.Sprite | null = null;
   private windsockPivot: THREE.Group | null = null;
-  private readonly movingVehicles: MovingRoadVehicle[] = [];
-  private readonly marshallers: MarshallerCrew[] = [];
-  private readonly walkers: WalkingPerson[] = [];
   private readonly ripples: RippleInstance[] = [];
   private rippleInst: THREE.InstancedMesh | null = null;
   private readonly scratchDummy = new THREE.Object3D();
   private readonly scratchColor = new THREE.Color();
 
-  // Soft nocturnal passing cloud wisps
+  // Drifting 3D volumetric cloud puffs along approach & high sky
   private readonly clouds: CloudInstance[] = [];
   private readonly cloudMaterials: THREE.SpriteMaterial[] = [];
 
-  // Pooled 3D Traffic Aircraft in approach corridor
+  // Pooled 3D Approach Glideslope Traffic Aircraft (cleared by Radio dice!)
   private readonly trafficPool: TrafficPlaneInstance[] = [];
   private lastTrafficKey = '';
 
-  // Dense Crisp Slanting Falling Rain Streaks (single LineSegments draw call!)
+  // Dense Crisp Slanting Falling Rain Streaks (1 LineSegments draw call!)
   private readonly rainLines: THREE.LineSegments;
   private readonly rainGeo: THREE.BufferGeometry;
   private readonly rainMat: THREE.LineBasicMaterial;
@@ -322,7 +289,7 @@ export class WorldEnvironment {
   private readonly rainVelocities: Float32Array;
   private readonly rainCount = 720;
 
-  // Backlit swirling snowflakes (active in 'snow' weather!)
+  // Backlit Swirling Snowflakes (active in 'snow' weather!)
   private readonly snowPoints: THREE.Points;
   private readonly snowGeo: THREE.BufferGeometry;
   private readonly snowMat: THREE.PointsMaterial;
@@ -336,25 +303,24 @@ export class WorldEnvironment {
   // State tracking
   private currentScenarioId = '';
   private currentWeather: WeatherType = 'rain';
-  private targetAtmosphere: AirportAtmosphere = ATMOSPHERES.yul;
+  private targetAtmosphere: AirportAtmosphere = ATMOSPHERES.hnd;
   private targetAxis = 0;
   private currentBankRad = 0;
-  private targetRunwayZ = -42.0;
-  private targetRunwayY = -9.6;
-  private currentRunwayZ = -42.0;
-  private currentRunwayY = -9.6;
+  private targetRunwayZ = -52.0;
+  private targetRunwayY = -10.5;
+  private currentRunwayZ = -52.0;
+  private currentRunwayY = -10.5;
   private targetPitchRad = 0.015;
   private currentPitchRad = 0.015;
   private flightSpeed = 1.0;
   private currentWind = 0;
-  private isIceMode = false;
   private isCrashed = false;
   private isWon = false;
   private isLobby = true;
   private externalView = false;
   private emergencyTint = 0;
 
-  // Storm lightning flash + delayed distant thunder trigger
+  // Storm double-flash lightning + delayed distant thunder trigger
   private lightningCooldown = 3.5;
   private lightningAge = -1;
   private thunderPendingDelay = -1;
@@ -365,10 +331,13 @@ export class WorldEnvironment {
     this.onThunderCb = onThunder;
     this.root.add(this.bankGroup);
 
-    const initialAtmo = ATMOSPHERES.yul;
+    const initialAtmo = ATMOSPHERES.hnd;
 
-    // 1. Nocturnal Midnight-Navy Museum Gallery Studio Sky Dome (ZERO tiled ground plane, ZERO hard horizon seam!)
+    // 1. Photographic 2048x1024 Backlit Cloud & Aurora Sky Dome (`r = 680`, seamless horizon fog blend!)
     this.skyUniforms = {
+      uSkyMap: { value: this.textures.skyDuskPanoramaMap },
+      uSkyPhotoMix: { value: this.textures.skyDuskLoaded ? 1.0 : 0.0 },
+      uSkyTint: { value: initialAtmo.skyTint.clone() },
       uTopColor: { value: initialAtmo.topColor.clone() },
       uMidColor: { value: initialAtmo.midColor.clone() },
       uHorizonColor: { value: initialAtmo.horizonColor.clone() },
@@ -378,6 +347,7 @@ export class WorldEnvironment {
       uEmergencyTint: { value: 0 },
       uLightningFlash: { value: 0 },
       uWeatherDarken: { value: 0 },
+      uMoonAmount: { value: 0.28 },
       uTime: { value: 0 },
     };
 
@@ -386,6 +356,7 @@ export class WorldEnvironment {
         side: THREE.BackSide,
         depthWrite: false,
         depthTest: true,
+        fog: false,
         uniforms: this.skyUniforms,
         vertexShader: `
           varying vec3 vWorldDir;
@@ -395,6 +366,9 @@ export class WorldEnvironment {
           }
         `,
         fragmentShader: `
+          uniform sampler2D uSkyMap;
+          uniform float uSkyPhotoMix;
+          uniform vec3 uSkyTint;
           uniform vec3 uTopColor;
           uniform vec3 uMidColor;
           uniform vec3 uHorizonColor;
@@ -404,6 +378,7 @@ export class WorldEnvironment {
           uniform float uEmergencyTint;
           uniform float uLightningFlash;
           uniform float uWeatherDarken;
+          uniform float uMoonAmount;
           uniform float uTime;
           varying vec3 vWorldDir;
 
@@ -412,36 +387,46 @@ export class WorldEnvironment {
             vec3 sunDir = normalize(uSunDir);
             float h = dir.y;
 
-            // Smooth museum midnight-navy radial studio gradient (matches ref-c5a4c211 deep gallery backdrop!)
-            vec3 col;
-            if (h >= 0.0) {
-              float t1 = smoothstep(0.0, 0.28, h);
-              float t2 = smoothstep(0.18, 0.78, h);
-              col = mix(uHorizonColor, uMidColor, t1);
-              col = mix(col, uTopColor, t2);
+            // Smooth procedural twilight gradient fallback (visible only ~100ms before 2048x1024 JPEG decodes)
+            vec3 procCol;
+            if (h >= -0.06) {
+              float hu = clamp((h + 0.06) / 0.88, 0.0, 1.0);
+              procCol = mix(uHorizonColor, uMidColor, smoothstep(0.0, 0.36, hu));
+              procCol = mix(procCol, uTopColor, smoothstep(0.30, 0.86, hu));
             } else {
-              float tg = smoothstep(0.0, -0.42, h);
-              col = mix(uHorizonColor, uGroundColor, tg);
+              procCol = mix(uHorizonColor, uGroundColor, smoothstep(-0.06, -0.35, h));
             }
 
-            // Brooding storm darkening when 'storm' weather is active
-            col *= (1.0 - clamp(uWeatherDarken, 0.0, 0.6));
+            // Sample real 2048x1024 photographic backlit cloud / aurora sky panorama cleanly down to the natural horizon!
+            float az = atan(dir.x, -dir.z) / 6.28318530718 + 0.42;
+            float panoU = fract(az + uTime * 0.00042);
+            float hCloud = clamp((h + 0.08) / 0.86, 0.0, 1.0);
+            float panoV = clamp(pow(hCloud, 0.78) * 0.94 + 0.03, 0.02, 0.98);
+            vec3 photoRaw = texture2D(uSkyMap, vec2(panoU, panoV)).rgb;
 
-            // Soft gallery rim glow behind the diorama center & gentle warm floor bounce for rich metallic IBL
-            float rimGlow = exp(-abs(h + 0.06) * 5.2);
-            float fwdGlow = pow(max(dot(dir, normalize(vec3(0.0, -0.05, -1.0))), 0.0), 2.4);
-            col += uHorizonColor * rimGlow * (0.28 + 0.34 * fwdGlow) * (1.0 - uWeatherDarken * 0.45);
+            float cloudLum = dot(photoRaw, vec3(0.299, 0.587, 0.114));
+            vec3 photoGraded = photoRaw * uSkyTint * 0.92 + mix(uMidColor, uHorizonColor, smoothstep(0.62, 0.04, hCloud)) * 0.22;
+            // Atmospheric horizon mist band seamlessly marrying the r=450 regional ocean/terrain to the cloud sky!
+            float horizonBand = 1.0 - smoothstep(-0.02, 0.11, abs(h - 0.01));
+            photoGraded = mix(photoGraded, uHorizonColor * 0.82, horizonBand * 0.36);
+            vec3 photoCol = mix(photoGraded, uGroundColor, smoothstep(-0.04, -0.26, h));
 
-            // Subtle moonlit nocturnal cloud-deck halo (keeps IBL specular reflections crisp on wet puddles & aircraft)
+            vec3 col = mix(procCol, photoCol, clamp(uSkyPhotoMix, 0.0, 1.0));
+
+            // Brooding storm cloud darkening in 'storm' weather (preserving dramatic backlit cloud contrast!)
+            col *= (1.0 - clamp(uWeatherDarken, 0.0, 0.56));
+
+            // Crisp luminous Moon disc + atmospheric halo on clear / light-cloud skies
             float moonDot = max(dot(dir, sunDir), 0.0);
-            float m4 = pow(moonDot, 4.0);
-            float m24 = pow(moonDot, 24.0);
-            col += uSunColor * (m4 * 0.045 + m24 * 0.14) * smoothstep(-0.08, 0.2, h);
+            float moonHalo = pow(moonDot, 10.0) * 0.08 + pow(moonDot, 64.0) * 0.24;
+            float moonDisc = smoothstep(0.9986, 0.9994, moonDot) * 1.5;
+            col += uSunColor * (moonHalo * (0.52 + uMoonAmount * 0.65) + moonDisc * uMoonAmount) * smoothstep(-0.05, 0.08, h);
 
-            // Electric distant sheet-lightning illumination across upper storm sky dome!
+            // Electric distant sheet-lightning illuminating real photographic storm clouds from behind!
             if (uLightningFlash > 0.005) {
-              float upperArc = smoothstep(-0.04, 0.45, h) * (0.55 + 0.45 * fwdGlow);
-              col += vec3(0.72, 0.86, 1.0) * uLightningFlash * upperArc * 0.92;
+              float fwdGlow = pow(max(dot(dir, normalize(vec3(0.0, 0.06, -1.0))), 0.0), 1.8);
+              float cloudBoost = 0.48 + cloudLum * 1.45;
+              col += vec3(0.76, 0.90, 1.0) * uLightningFlash * cloudBoost * (0.45 + 0.55 * fwdGlow) * smoothstep(-0.12, 0.15, h);
             }
 
             // Subtle emergency crimson atmospheric wash on crash
@@ -455,7 +440,7 @@ export class WorldEnvironment {
       })
     );
 
-    const skyGeo = this.trackGeo(new THREE.SphereGeometry(380, 32, 24));
+    const skyGeo = this.trackGeo(new THREE.SphereGeometry(680, 36, 24));
     const skyMesh = new THREE.Mesh(skyGeo, this.skyMaterial);
     skyMesh.renderOrder = 2;
     this.bankGroup.add(skyMesh);
@@ -464,8 +449,8 @@ export class WorldEnvironment {
     this.skyCaptureMesh = new THREE.Mesh(skyGeo, this.skyMaterial);
     this.skyCaptureScene.add(this.skyCaptureMesh);
 
-    // 1b. Crisp Starry Sky Field (320 stars in upper hemisphere, visible ONLY during 'clear' weather!)
-    const starCount = 320;
+    // 1b. Crisp Starry Sky Field (340 stars in upper hemisphere, visible during 'clear' weather!)
+    const starCount = 340;
     const starPos = new Float32Array(starCount * 3);
     const starCols = new Float32Array(starCount * 3);
     let sSeed = 7109;
@@ -475,8 +460,8 @@ export class WorldEnvironment {
     };
     for (let i = 0; i < starCount; i++) {
       const theta = sRand() * Math.PI * 2;
-      const phi = 0.08 + Math.pow(sRand(), 0.72) * (Math.PI * 0.44);
-      const r = 235;
+      const phi = 0.07 + Math.pow(sRand(), 0.72) * (Math.PI * 0.44);
+      const r = 460;
       starPos[i * 3] = Math.cos(theta) * Math.cos(phi) * r;
       starPos[i * 3 + 1] = Math.sin(phi) * r;
       starPos[i * 3 + 2] = Math.sin(theta) * Math.cos(phi) * r;
@@ -491,7 +476,7 @@ export class WorldEnvironment {
     starGeo.setAttribute('color', new THREE.BufferAttribute(starCols, 3));
     this.starMat = this.trackMat(
       new THREE.PointsMaterial({
-        size: 1.85,
+        size: 3.1,
         vertexColors: true,
         map: this.textures.glowSpriteMap,
         transparent: true,
@@ -505,13 +490,13 @@ export class WorldEnvironment {
     this.starPoints.visible = false;
     this.bankGroup.add(this.starPoints);
 
-    // 1c. Subtle Dotted Cyan-Emerald ILS Glideslope Approach Path Line (visible in External view!)
-    const glideGeo = this.trackGeo(new THREE.BoxGeometry(0.14, 0.06, 1.15));
+    // 1c. Subtle Dotted Cyan-Emerald ILS Glideslope Approach Path (visible in External view!)
+    const glideGeo = this.trackGeo(new THREE.BoxGeometry(0.16, 0.06, 1.35));
     const glideMat = this.trackMat(
       new THREE.MeshBasicMaterial({
         color: '#ffffff',
         transparent: true,
-        opacity: 0.62,
+        opacity: 0.64,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         toneMapped: false,
@@ -522,67 +507,64 @@ export class WorldEnvironment {
     this.glideslopeInst.visible = false;
     this.bankGroup.add(this.glideslopeInst);
 
-    // Dynamic materials swapped per airport
-    this.brassPlaqueMat = this.trackMat(
+    // Dynamic airport signboard & welcome monument materials
+    this.welcomePlaqueMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        map: this.textures.getBrassPlaqueTexture('yul'),
-        emissiveMap: this.textures.getBrassPlaqueTexture('yul'),
+        map: this.textures.getBrassPlaqueTexture('hnd'),
+        emissiveMap: this.textures.getBrassPlaqueTexture('hnd'),
         emissive: '#e8bf64',
-        emissiveIntensity: 0.66,
+        emissiveIntensity: 0.72,
         roughness: 0.3,
-        metalness: 0.68,
+        metalness: 0.66,
       })
     );
     this.terminalSignMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        map: this.textures.getTerminalSignTexture('yul'),
-        emissiveMap: this.textures.getTerminalSignTexture('yul'),
+        map: this.textures.getTerminalSignTexture('hnd'),
+        emissiveMap: this.textures.getTerminalSignTexture('hnd'),
         emissive: '#ffffff',
-        emissiveIntensity: 1.38,
+        emissiveIntensity: 1.42,
         roughness: 0.18,
         metalness: 0.06,
       })
     );
-    this.hedgeMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: initialAtmo.hedgeColor.clone(),
-        roughness: 0.84,
-        metalness: 0.04,
-      })
-    );
-    this.busBodyMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#e2e8f0',
-        roughness: 0.34,
-        metalness: 0.24,
-      })
-    );
 
-    // 2. Subtle Misty Mt. Fuji (HND) & Shimmering Aurora Borealis Curtains (KEF)
-    this.buildFuji();
-    this.bankGroup.add(this.fujiGroup);
+    // 2. Build Real-World ICAO Multi-Runway Airfield Core + Mount Regional Worlds (#177) & Airport Traffic (#178)!
+    this.buildAirfieldCore();
 
-    this.buildAurora();
-    this.bankGroup.add(this.auroraGroup);
+    const baseUrl = import.meta.env.BASE_URL || '/';
+    this.regionalWorlds = createRegionalWorlds({
+      baseUrl,
+      cityFacadeTex: this.textures.skylineFacadeMap,
+      aerialCityTex: this.textures.aerialCityDuskMap,
+      aerialAlpineTex: this.textures.aerialAlpineDuskMap,
+      concreteTex: this.textures.airportConcreteMap,
+      maxAnisotropy: Math.max(4, this.textures.runwayMap.anisotropy),
+    });
+    this.runwayGroup.add(this.regionalWorlds.group);
 
-    // 3. Hero Floating Rainy-Night Museum Airport Diorama (Walnut Plinth, Brass Plaque, Wet Reflections, Volumetric Floodlights, Terminal, Tower, Hangars, Hedges)
-    this.buildDioramaPlinthAndAirport();
+    this.airportTraffic = createAirportTraffic({
+      baseUrl,
+      aircraftSkinTex: this.textures.aircraftSkinMap,
+    });
+    this.runwayGroup.add(this.airportTraffic.group);
+
     this.bankGroup.add(this.runwayGroup);
 
-    // 4. Subtle Drifting Nocturnal Cloud Wisps (keeps forward depth motion tangible in cockpit & external!)
+    // 3. Drifting 3D Volumetric Cloud Puffs along glideslope & high sky
     this.buildClouds();
 
-    // 5. Pooled 3D Traffic Aircraft in approach corridor
+    // 4. Pooled 3D Approach Corridor Traffic Aircraft (cleared by Radio!)
     this.buildTrafficPool();
 
-    // 6. Dense Crisp Slanting Falling Rain Streaks (960 streaks, 1 ultra-fast LineSegments draw call!)
+    // 5. Dense Crisp Slanting Falling Rain Streaks (1 ultra-fast LineSegments draw call!)
     this.rainPositions = new Float32Array(this.rainCount * 2 * 3);
     this.rainVelocities = new Float32Array(this.rainCount);
     const rainColors = new Float32Array(this.rainCount * 2 * 3);
     for (let i = 0; i < this.rainCount; i++) {
-      const rx = (Math.random() - 0.5) * 66;
-      const ry = -6 + Math.random() * 28;
-      const rz = -56 + Math.random() * 76;
+      const rx = (Math.random() - 0.5) * 84;
+      const ry = -6 + Math.random() * 32;
+      const rz = -74 + Math.random() * 96;
       const len = 1.05 + Math.random() * 0.95;
       this.rainVelocities[i] = 20 + Math.random() * 12;
 
@@ -594,7 +576,6 @@ export class WorldEnvironment {
       this.rainPositions[idx + 4] = ry + len;
       this.rainPositions[idx + 5] = rz;
 
-      // Bright silvery-blue drop head -> soft fading translucent tail (just like ref-c5a4c211!)
       const b = 0.72 + Math.random() * 0.28;
       rainColors[idx] = 0.78 * b;
       rainColors[idx + 1] = 0.89 * b;
@@ -619,19 +600,19 @@ export class WorldEnvironment {
     this.rainLines.frustumCulled = false;
     this.bankGroup.add(this.rainLines);
 
-    // 7. Backlit Snow / Sleet Flakes (blended in on KEF, OSL, YUL & Ice module)
+    // 6. Backlit Swirling Snowflakes (active in 'snow' weather!)
     this.snowPositions = new Float32Array(this.snowCount * 3);
     for (let i = 0; i < this.snowCount; i++) {
-      this.snowPositions[i * 3] = (Math.random() - 0.5) * 56;
-      this.snowPositions[i * 3 + 1] = -4 + Math.random() * 24;
-      this.snowPositions[i * 3 + 2] = -52 + Math.random() * 68;
+      this.snowPositions[i * 3] = (Math.random() - 0.5) * 76;
+      this.snowPositions[i * 3 + 1] = -4 + Math.random() * 28;
+      this.snowPositions[i * 3 + 2] = -70 + Math.random() * 90;
     }
     this.snowGeo = this.trackGeo(new THREE.BufferGeometry());
     this.snowGeo.setAttribute('position', new THREE.BufferAttribute(this.snowPositions, 3));
     this.snowMat = this.trackMat(
       new THREE.PointsMaterial({
         color: '#e0f2fe',
-        size: 0.19,
+        size: 0.2,
         map: this.textures.glowSpriteMap,
         transparent: true,
         opacity: 0.0,
@@ -652,6 +633,17 @@ export class WorldEnvironment {
   private trackMat<T extends THREE.Material>(m: T): T {
     this.materials.push(m);
     return m;
+  }
+
+  private disposeSceneObject(obj: THREE.Object3D): void {
+    obj.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) {
+        const m = child as THREE.Mesh;
+        m.geometry.dispose();
+        if (Array.isArray(m.material)) m.material.forEach((mm) => mm.dispose());
+        else m.material.dispose();
+      }
+    });
   }
 
   private makeLightSprite(color: string, scale: number, hdrBoost = 2.0): THREE.Sprite {
@@ -723,11 +715,9 @@ export class WorldEnvironment {
           varying vec3 vNormalView;
           varying vec3 vViewPos;
           void main() {
-            // Soft Fresnel edge fade eliminates hard silhouette lines on light cones!
             vec3 viewDir = normalize(vViewPos);
             float ndotv = abs(dot(normalize(vNormalView), viewDir));
             float edgeSoft = pow(ndotv, 1.55);
-            // Bright near halogen lamp apex (vUv.y = 1), smoothly dissolving down into wet puddle pool (vUv.y = 0)
             float vertFade = smoothstep(0.0, 0.72, vUv.y) * smoothstep(1.0, 0.88, vUv.y);
             float alpha = edgeSoft * vertFade * uOpacity;
             gl_FragColor = vec4(uColor, alpha);
@@ -737,168 +727,44 @@ export class WorldEnvironment {
     );
   }
 
-  private buildDioramaPlinthAndAirport(): void {
-    // Inner Airport Core stays strictly at x in [-24.5, +27.5] (52w), z in [-50.0, +18.0] (68l) -> center (1.5, -16.0).
-    // Grand Regional Museum Plinth expands cleanly around LEFT, RIGHT & FAR REAR so EVERY iconic regional landmark
-    // (Mt. Fuji, Tokyo Bay Bridge, St. Lawrence River, Big Ben & London Eye, Oslo Fjord, Blue Lagoon, Himalayan Dzong)
-    // sits PHYSICALLY INSIDE the wooden display box!
-    // Grand Plinth bounds: x in [-52.5, +55.5] (108w, cx=+1.5), z in [-104.0, +22.0] (126l, cz=-41.0)!
-    const cx = 1.5;
-    const airportCz = -16.0;
-    const airportW = 52.0;
-    const airportL = 68.0;
-
-    const grandCz = -41.0;
-    const grandInnerW = 108.0;
-    const grandInnerL = 126.0;
-    const outerW = 111.6;
-    const outerL = 129.6;
+  /**
+   * Builds the authentic ICAO Annex 14 Multi-Runway Airfield Core matching the exact `#177`/`#178` coordinate frame:
+   * - Reclaimed concrete-seawall airport island: `x ∈ [-32, +34]`, `z ∈ [-42, +34]`
+   * - Primary Arrival Runway: `x = 0`, `z ∈ [-34, +26]` (`6.8 × 60.0`) with dynamic real ICAO markings (`34R/24L/27R/19R/01/15`)
+   * - Parallel Taxiway `TWY A`: `x = +9.2`, `z ∈ [-32, +24]` + 30° high-speed exits + embedded green centerline LEDs + red holding signs
+   * - Terminal Gate Apron (`G1–G4`): `x ≈ +14..+21`, `z ∈ [-20, +6]` + Sculta `terminal-modern.glb` at `x = +23.2, z = -7.0`
+   * - Secondary Multi-Runways: HND pile-supported Bay D-Runway `05` (`(-26,-44)→(+24,-56)`) + Over-Water ALSF-2 Pier,
+   *   LHR/OSL Parallel `27L`/`19L` (`x = +46`), YUL/KEF Crosswind `10` (`(-32,-28)→(+26,-40)`), PBH single strip!
+   */
+  private buildAirfieldCore(): void {
+    const cx = 1.0;
+    const cz = -4.0;
+    const islandW = 66.0;
+    const islandL = 76.0;
 
     // -------------------------------------------------------------------------
-    // A. GRAND REGIONAL DARK-WALNUT MUSEUM DISPLAY PLINTH + CUTAWAY STRATA + ENGRAVED BRASS PLAQUES
+    // A. RECLAIMED CONCRETE-SEAWALL AIRFIELD PLATFORM & SLEEK WET MIDNIGHT TARMAC
     // -------------------------------------------------------------------------
-    const walnutSkirtMat = this.trackMat(
+    const seawallMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#5c3c22',
-        emissive: '#26160a',
-        emissiveIntensity: 0.45,
-        map: this.textures.walnutWoodMap,
-        bumpMap: this.textures.walnutWoodBump,
-        bumpScale: 0.04,
-        roughness: 0.58,
-        metalness: 0.08,
+        color: '#3f4b5c',
+        map: this.textures.airportConcreteMap,
+        roughness: 0.66,
+        metalness: 0.18,
       })
     );
-    const walnutRimMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#a87846',
-        emissive: '#593616',
-        emissiveIntensity: 0.52,
-        map: this.textures.walnutWoodMap,
-        bumpMap: this.textures.walnutWoodBump,
-        bumpScale: 0.025,
-        roughness: 0.42,
-        metalness: 0.1,
-      })
+    // Concrete seawall retaining rim lifting the reclaimed airport island cleanly above Tokyo Bay / regional terrain!
+    const seawallSlab = new THREE.Mesh(
+      this.trackGeo(new THREE.BoxGeometry(islandW + 0.9, 0.52, islandL + 0.9)),
+      seawallMat
     );
-    const strataMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#1e2430',
-        emissive: '#0c1018',
-        emissiveIntensity: 0.3,
-        roughness: 0.88,
-        metalness: 0.08,
-      })
-    );
-    const ebonyBaseMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#0d0907',
-        roughness: 0.88,
-        metalness: 0.06,
-      })
-    );
-    const darkBronzeMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#2e1e0b',
-        roughness: 0.45,
-        metalness: 0.68,
-      })
-    );
+    seawallSlab.position.set(cx, -0.29, cz);
+    this.runwayGroup.add(seawallSlab);
 
-    // Dark cutaway earth/bedrock cross-section band right beneath the regional terrain
-    const earthStrata = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(outerW - 1.2, 1.45, outerL - 1.2)),
-      strataMat
-    );
-    earthStrata.position.set(cx, -0.88, grandCz);
-    this.runwayGroup.add(earthStrata);
-
-    // Main thick sculpted dark-walnut wooden museum display base
-    const woodSlab = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(outerW, 4.4, outerL)), walnutSkirtMat);
-    woodSlab.position.set(cx, -3.55, grandCz);
-    this.runwayGroup.add(woodSlab);
-
-    // Recessed dark ebony museum shadow pedestal underneath
-    const shadowFoot = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(outerW - 4.4, 1.25, outerL - 4.4)),
-      ebonyBaseMat
-    );
-    shadowFoot.position.set(cx, -6.35, grandCz);
-    this.runwayGroup.add(shadowFoot);
-
-    // Beveled warm-walnut perimeter tray lip framing all 4 sides cleanly above the regional landscape!
-    const rimH = 0.42;
-    const rimT = 1.8;
-    const frontRim = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(outerW, rimH, rimT)), walnutRimMat);
-    frontRim.position.set(cx, 0.04, grandCz + outerL / 2 - rimT / 2);
-    const backRim = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(outerW, rimH, rimT)), walnutRimMat);
-    backRim.position.set(cx, 0.04, grandCz - outerL / 2 + rimT / 2);
-    const leftRim = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(rimT, rimH, grandInnerL)), walnutRimMat);
-    leftRim.position.set(cx - outerW / 2 + rimT / 2, 0.04, grandCz);
-    const rightRim = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(rimT, rimH, grandInnerL)), walnutRimMat);
-    rightRim.position.set(cx + outerW / 2 - rimT / 2, 0.04, grandCz);
-    this.runwayGroup.add(frontRim, backRim, leftRim, rightRim);
-
-    // Proportional Front (+Z) Engraved Brushed-Brass Museum Nameplate Plaque (exact 8:1 -> 28.0 x 3.5!)
-    const frontPlaqueBacking = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(28.6, 3.85, 0.28)),
-      darkBronzeMat
-    );
-    frontPlaqueBacking.position.set(11.0, -3.5, grandCz + outerL / 2 + 0.08);
-    const frontPlaqueFace = new THREE.Mesh(
-      this.trackGeo(new THREE.PlaneGeometry(28.0, 3.5)),
-      this.brassPlaqueMat
-    );
-    frontPlaqueFace.position.set(11.0, -3.5, grandCz + outerL / 2 + 0.24);
-    this.runwayGroup.add(frontPlaqueBacking, frontPlaqueFace);
-
-    // Right (+X) Flank Engraved Brushed-Brass Plaque (exact 8:1 -> 24.0 x 3.0) for side orbits!
-    const sidePlaqueBacking = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(0.28, 3.35, 24.6)),
-      darkBronzeMat
-    );
-    sidePlaqueBacking.position.set(cx + outerW / 2 + 0.08, -3.5, grandCz);
-    const sidePlaqueFace = new THREE.Mesh(
-      this.trackGeo(new THREE.PlaneGeometry(24.0, 3.0)),
-      this.brassPlaqueMat
-    );
-    sidePlaqueFace.rotation.y = Math.PI / 2;
-    sidePlaqueFace.position.set(cx + outerW / 2 + 0.24, -3.5, grandCz);
-    this.runwayGroup.add(sidePlaqueBacking, sidePlaqueFace);
-
-    // Outer Grand Regional Landscape Base Deck (108 x 126 at y=-0.18, dynamically tinted per airport!)
-    this.regionalGroundMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#22344a',
-        emissive: '#0c1828',
-        emissiveIntensity: 0.45,
-        roughness: 0.82,
-        metalness: 0.08,
-      })
-    );
-    const regionalDeck = new THREE.Mesh(
-      this.trackGeo(new THREE.PlaneGeometry(grandInnerW, grandInnerL)),
-      this.regionalGroundMat
-    );
-    regionalDeck.rotation.x = -Math.PI / 2;
-    regionalDeck.position.set(cx, -0.18, grandCz);
-    this.runwayGroup.add(regionalDeck);
-
-    // Concrete retaining seawall / airport island platform lifting the inner 52x68 airport cleanly 0.16u above regional terrain!
-    const islandSeawall = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(airportW + 0.6, 0.22, airportL + 0.6)),
-      strataMat
-    );
-    islandSeawall.position.set(cx, -0.14, airportCz);
-    this.runwayGroup.add(islandSeawall);
-
-    // -------------------------------------------------------------------------
-    // B. SLEEK WET MIDNIGHT-ASPHALT INNER AIRPORT DECK & SHIMMERING RUNWAY + CURB SIDEWALK
-    // -------------------------------------------------------------------------
     const wetTarmacMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#223248',
-        emissive: '#081322',
+        color: '#1c2238',
+        emissive: '#0a0c20',
         emissiveIntensity: 0.72,
         map: this.textures.wetAsphaltMap,
         roughnessMap: this.textures.wetAsphaltRoughness,
@@ -908,120 +774,219 @@ export class WorldEnvironment {
       })
     );
     this.wetTarmacMat = wetTarmacMat;
-    const tarmacDeck = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(airportW, airportL)), wetTarmacMat);
+    const tarmacDeck = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(islandW, islandL)), wetTarmacMat);
     tarmacDeck.rotation.x = -Math.PI / 2;
-    tarmacDeck.position.set(cx, -0.02, airportCz);
+    tarmacDeck.position.set(cx, -0.02, cz);
     this.runwayGroup.add(tarmacDeck);
 
-    // Raised wet concrete sidewalk curbs bordering terminal curbside & left fuel/cargo ramp
+    // Raised wet concrete terminal plaza sidewalk (x = 23.6, width = 9.4 -> curb at +28.3 clears bus at +29.0 & supports walkers at +27.9, y=0.12!)
     const curbMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#344154',
+        color: '#3a4658',
         map: this.textures.airportConcreteMap,
-        roughness: 0.4,
+        roughness: 0.42,
         metalness: 0.14,
       })
     );
-    const termSidewalk = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(9.6, 0.16, 33.0)), curbMat);
-    termSidewalk.position.set(17.4, 0.05, -22.5);
+    const termSidewalk = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(9.4, 0.16, 36.5)), curbMat);
+    termSidewalk.position.set(23.6, 0.04, -6.8);
     this.runwayGroup.add(termSidewalk);
 
-    // Wet Illuminated Runway (5.8 x 56.0, centered on x=0 so nose touches down dead-center!)
+    // Sleek Illuminated International Airport Welcome Monument Sign at Terminal Arrival Plaza!
+    const pylonMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.36, metalness: 0.72 }));
+    const welcomeSign = new THREE.Group();
+    welcomeSign.position.set(25.0, 0, 15.8);
+    welcomeSign.rotation.y = -0.32;
+    const wPostL = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.18, 2.2, 0.24)), pylonMat);
+    wPostL.position.set(-4.3, 1.1, 0);
+    const wPostR = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.18, 2.2, 0.24)), pylonMat);
+    wPostR.position.set(4.3, 1.1, 0);
+    const wBack = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(8.9, 1.24, 0.2)), pylonMat);
+    wBack.position.set(0, 1.55, 0);
+    const wFace = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(8.6, 1.08)), this.welcomePlaqueMat);
+    wFace.position.set(0, 1.55, 0.12);
+    welcomeSign.add(wPostL, wPostR, wBack, wFace);
+    this.runwayGroup.add(welcomeSign);
+
+    // -------------------------------------------------------------------------
+    // B. PRIMARY ICAO RUNWAY (`x = 0, z ∈ [-34, +26]`, `6.8 × 60.0`) + GRADED SAFETY STRIPS
+    // -------------------------------------------------------------------------
+    const shoulderMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#1a332d',
+        roughness: 0.88,
+        metalness: 0.04,
+      })
+    );
+    this.shoulderMat = shoulderMat;
+    for (const sx of [-5.1, 5.1]) {
+      const strip = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(3.2, 62.0)), shoulderMat);
+      strip.rotation.x = -Math.PI / 2;
+      strip.position.set(sx, -0.005, -4.0);
+      this.runwayGroup.add(strip);
+    }
+
     const rwyMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        map: this.textures.runwayMap,
+        map: this.textures.getRunwayTexture('34R'),
         bumpMap: this.textures.runwayBump,
         bumpScale: 0.035,
         roughnessMap: this.textures.wetAsphaltRoughness,
-        emissive: '#07111e',
-        emissiveIntensity: 0.75,
-        roughness: 0.78,
+        emissive: '#08091a',
+        emissiveIntensity: 0.72,
+        roughness: 0.76,
         metalness: 0.24,
-        envMapIntensity: 1.45,
+        envMapIntensity: 1.48,
       })
     );
     this.rwyMat = rwyMat;
-    const rwy = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(5.8, 56.0)), rwyMat);
+    const rwy = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(6.8, 60.0)), rwyMat);
     rwy.rotation.x = -Math.PI / 2;
-    rwy.position.set(0, 0.015, -18.0);
+    rwy.position.set(0, 0.015, -4.0);
     this.runwayGroup.add(rwy);
 
-    // Parallel Taxiway + 3 Angled Turnoffs + Batched Yellow Taxi/Apron Lines (1 InstancedMesh!)
+    // -------------------------------------------------------------------------
+    // C. PARALLEL TAXIWAY `TWY A` (`x = +9.2`), 30° HIGH-SPEED EXITS, GREEN CENTERLINE LEDs, HOLD SIGNS & GATE STANDS `G1–G4`
+    // -------------------------------------------------------------------------
     const taxiMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#151f2e',
+        color: '#151e2d',
         roughnessMap: this.textures.wetAsphaltRoughness,
-        roughness: 0.75,
+        roughness: 0.74,
         metalness: 0.28,
       })
     );
-    const taxiStrip = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(2.9, 54.0)), taxiMat);
+    const taxiStrip = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(3.2, 58.0)), taxiMat);
     taxiStrip.rotation.x = -Math.PI / 2;
-    taxiStrip.position.set(6.8, 0.008, -18.0);
+    taxiStrip.position.set(9.2, 0.008, -4.0);
     this.runwayGroup.add(taxiStrip);
 
-    const turnoffGeo = this.trackGeo(new THREE.PlaneGeometry(1.9, 6.2));
-    for (const tz of [4.0, -16.0, -36.0]) {
-      const turnoff = new THREE.Mesh(turnoffGeo, taxiMat);
-      turnoff.rotation.x = -Math.PI / 2;
-      turnoff.rotation.z = -0.58;
-      turnoff.position.set(3.5, 0.01, tz);
-      this.runwayGroup.add(turnoff);
+    // 3× 30° Angled High-Speed Exit Taxiways linking Primary Runway (`x=0`) to `TWY A` (`x=+9.2`)
+    const exitZs = [20.0, -2.0, -24.0];
+    const exitGeo = this.trackGeo(new THREE.PlaneGeometry(2.2, 8.2));
+    for (const ez of exitZs) {
+      const exitMesh = new THREE.Mesh(exitGeo, taxiMat);
+      exitMesh.rotation.x = -Math.PI / 2;
+      exitMesh.rotation.z = -0.62;
+      exitMesh.position.set(4.8, 0.01, ez);
+      this.runwayGroup.add(exitMesh);
     }
 
-    // Batch ALL yellow painted taxiway centerlines, jetbridge nosewheel T-lines & left service-road lines into 1 InstancedMesh!
+    // Batched Yellow ICAO Taxiway Centerlines, Holding-Position Double Bars, Gate Stand Lead-ins & Service Lanes!
     const unitPlaneGeo = this.trackGeo(new THREE.PlaneGeometry(1, 1));
     unitPlaneGeo.rotateX(-Math.PI / 2);
     const yellowLineMat = this.trackMat(
-      new THREE.MeshBasicMaterial({ color: '#facc15', transparent: true, opacity: 0.82 })
+      new THREE.MeshBasicMaterial({ color: '#facc15', transparent: true, opacity: 0.86 })
     );
-    const yellowLines: Array<[number, number, number, number]> = [
-      // Right parallel taxiway centerline
-      [6.8, -18.0, 0.14, 52.0],
-      // Left service apron lane & ramp boundary markings (balances left side richness!)
-      [-6.8, -14.0, 0.14, 50.0],
-      [-9.8, -14.0, 0.12, 46.0],
-      [-12.2, -9.2, 5.2, 0.12],
-      [-12.2, 3.2, 5.2, 0.12],
-      [-12.2, 12.2, 5.2, 0.12],
+    const yellowLines: Array<[number, number, number, number, number]> = [
+      // TWY A continuous centerline
+      [9.2, -4.0, 0.16, 56.0, 0],
+      // Left cargo / hangar service lane (x = -11.5 matching @world-traffic!)
+      [-10.2, -4.0, 0.14, 58.0, 0],
+      [-13.0, -4.0, 0.14, 58.0, 0],
+      // Curbside drop-off road lane divider (`x = +29.8` separating inner bus/taxi lane `29.0` & outer taxi lane `30.6`!)
+      [29.8, -4.0, 0.14, 58.0, 0],
     ];
-    for (let g = 0; g < 4; g++) {
-      const gz = -11.5 - g * 7.2;
-      yellowLines.push([10.2, gz, 2.6, 0.12], [11.4, gz, 0.12, 1.3]);
+    // Angled exit yellow lines + ICAO double holding-position bars at each runway entry!
+    for (const ez of exitZs) {
+      yellowLines.push([4.8, ez, 0.15, 7.2, -0.62]);
+      yellowLines.push([6.2, ez - 0.9, 0.14, 2.8, 0]);
+      yellowLines.push([6.5, ez - 0.9, 0.14, 2.8, 0]);
     }
+    // 4 Real Apron Gate Stands locked EXACTLY to Sculta Rotundas & airportTraffic parked jets (`x=15.0, nose=17.4, z=[-17.6,-10.4,-3.2,+4.0]`)!
+    const gateZs = [4.0, -3.2, -10.4, -17.6];
+    for (const gz of gateZs) {
+      yellowLines.push([15.2, gz, 5.4, 0.15, 0], [17.4, gz, 0.15, 1.6, 0]);
+    }
+
     const yellowInst = new THREE.InstancedMesh(unitPlaneGeo, yellowLineMat, yellowLines.length);
     const dummy = new THREE.Object3D();
     for (let i = 0; i < yellowLines.length; i++) {
-      const [lx, lz, lw, ll] = yellowLines[i];
+      const [lx, lz, lw, ll, ry] = yellowLines[i];
       dummy.position.set(lx, 0.024, lz);
+      dummy.rotation.set(0, ry, 0);
       dummy.scale.set(lw, 1, ll);
-      dummy.rotation.set(0, 0, 0);
       dummy.updateMatrix();
       yellowInst.setMatrixAt(i, dummy.matrix);
     }
     yellowInst.instanceMatrix.needsUpdate = true;
     this.runwayGroup.add(yellowInst);
 
-    // Crisp White Painted Zebra Crosswalks batched into 1 InstancedMesh (10 bars -> 1 draw call!)
-    const stripeMat = this.trackMat(
-      new THREE.MeshBasicMaterial({ color: '#dbeafe', transparent: true, opacity: 0.84 })
-    );
-    const zebraInst = new THREE.InstancedMesh(unitPlaneGeo, stripeMat, 10);
-    let zi = 0;
-    for (const czCross of [-7.5, -31.5]) {
+    // Red ICAO Gate Safety Clearance Envelope Boxes around Gates G1–G4 + White Apron Perimeter Road & Zebra Crosswalks!
+    const redBoxMat = this.trackMat(new THREE.MeshBasicMaterial({ color: '#ef4444', transparent: true, opacity: 0.72 }));
+    const redLines: Array<[number, number, number, number]> = [];
+    for (const gz of gateZs) {
+      redLines.push(
+        [15.6, gz - 2.9, 5.6, 0.11],
+        [15.6, gz + 2.9, 5.6, 0.11],
+        [12.8, gz, 0.11, 5.8]
+      );
+    }
+    const redBoxInst = new THREE.InstancedMesh(unitPlaneGeo, redBoxMat, redLines.length);
+    for (let i = 0; i < redLines.length; i++) {
+      const [rx, rz, rw, rl] = redLines[i];
+      dummy.position.set(rx, 0.023, rz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(rw, 1, rl);
+      dummy.updateMatrix();
+      redBoxInst.setMatrixAt(i, dummy.matrix);
+    }
+    redBoxInst.instanceMatrix.needsUpdate = true;
+    this.runwayGroup.add(redBoxInst);
+
+    // Crisp White Zebra Crosswalks right at airportTraffic bus/taxi stops & crossing passengers (`z = +1.5` & `-16.0`) + White Apron Service Road (`x = 12.0`)!
+    const whitePaintMat = this.trackMat(new THREE.MeshBasicMaterial({ color: '#dbeafe', transparent: true, opacity: 0.85 }));
+    const whiteStripes: Array<[number, number, number, number]> = [
+      [11.35, -6.8, 0.14, 36.0], // borders baggage tug lane dead-center at x = 12.0!
+      [12.65, -6.8, 0.14, 36.0],
+    ];
+    for (const czCross of [1.5, -16.0]) {
       for (let s = 0; s < 5; s++) {
-        dummy.position.set(23.5, 0.025, czCross + (s - 2) * 0.68);
-        dummy.scale.set(2.8, 1, 0.36);
-        dummy.rotation.set(0, 0, 0);
-        dummy.updateMatrix();
-        zebraInst.setMatrixAt(zi++, dummy.matrix);
+        whiteStripes.push([29.8, czCross + (s - 2) * 0.68, 3.2, 0.36]);
       }
     }
-    zebraInst.instanceMatrix.needsUpdate = true;
-    this.runwayGroup.add(zebraInst);
+    const whiteInst = new THREE.InstancedMesh(unitPlaneGeo, whitePaintMat, whiteStripes.length);
+    for (let i = 0; i < whiteStripes.length; i++) {
+      const [wx, wz, ww, wl] = whiteStripes[i];
+      dummy.position.set(wx, 0.025, wz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(ww, 1, wl);
+      dummy.updateMatrix();
+      whiteInst.setMatrixAt(i, dummy.matrix);
+    }
+    whiteInst.instanceMatrix.needsUpdate = true;
+    this.runwayGroup.add(whiteInst);
+
+    // 3 Tiny Glowing Backlit Red/Yellow ICAO Mandatory Runway Holding-Position Signs (`34R | A1`, `A2`, `A3`)!
+    const signBoxMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.5 }));
+    const signCodes = ['A1', 'A2', 'A3'];
+    for (let i = 0; i < exitZs.length; i++) {
+      const code = signCodes[i];
+      const tex = this.textures.getHoldSignTexture('34R', code);
+      const faceMat = this.trackMat(
+        new THREE.MeshStandardMaterial({
+          map: tex,
+          emissiveMap: tex,
+          emissive: '#ffffff',
+          emissiveIntensity: 1.5,
+          roughness: 0.22,
+        })
+      );
+      this.holdSignMats.push({ code, mat: faceMat });
+      const sg = new THREE.Group();
+      sg.position.set(6.9, 0.34, exitZs[i] + 1.55);
+      const box = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.18, 0.46, 0.22)), signBoxMat);
+      const front = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(1.12, 0.42)), faceMat);
+      front.position.z = 0.12;
+      const back = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(1.12, 0.42)), faceMat);
+      back.rotation.y = Math.PI;
+      back.position.z = -0.12;
+      sg.add(box, front, back);
+      this.runwayGroup.add(sg);
+    }
 
     // -------------------------------------------------------------------------
-    // C. BATCHED RUNWAY LEDs, RABBIT STROBES, PAPI & MIRRORED WET PUDDLE REFLECTIONS
+    // D. BATCHED RUNWAY, TAXIWAY GREEN CENTERLINE, BLUE EDGE, PAPI & OVER-WATER ALSF-2 PIER
     // -------------------------------------------------------------------------
     const edgeReflWarmMat = this.trackMat(
       new THREE.MeshBasicMaterial({
@@ -1033,85 +998,105 @@ export class WorldEnvironment {
         depthWrite: false,
       })
     );
-    const edgeReflInst = new THREE.InstancedMesh(unitPlaneGeo, edgeReflWarmMat, 28);
+    const edgePairs = 15;
+    const edgeReflInst = new THREE.InstancedMesh(unitPlaneGeo, edgeReflWarmMat, edgePairs * 2);
 
-    // Batch ALL 50 static Runway Edge (28) + Green Threshold (7) + Centerline (11) + Red ALSF-2 Wing Bar (4) LEDs into ONE InstancedMesh!
-    const staticLedGeo = this.trackGeo(new THREE.SphereGeometry(0.18, 7, 6));
+    // Batch Runway Edge (30) + Green Threshold (7) + Centerline (13) + Red ALSF-2 Wing Bars (6) + Embedded Green TWY A Centerline (28) into 1 InstancedMesh!
+    const staticLedGeo = this.trackGeo(new THREE.SphereGeometry(0.17, 7, 6));
     const staticLedMat = this.trackMat(new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }));
-    const staticLedInst = new THREE.InstancedMesh(staticLedGeo, staticLedMat, 50);
+    const staticLedInst = new THREE.InstancedMesh(staticLedGeo, staticLedMat, edgePairs * 2 + 7 + 13 + 6 + 28);
+
     const cWarm = new THREE.Color('#fff7ed').multiplyScalar(1.55);
     const cAmber = new THREE.Color('#fbbf24').multiplyScalar(1.65);
-    const cGreen = new THREE.Color('#22c55e').multiplyScalar(1.75);
-    const cCool = new THREE.Color('#e0f2fe').multiplyScalar(1.4);
-    const cRed = new THREE.Color('#ef4444').multiplyScalar(1.75);
+    const cGreen = new THREE.Color('#22c55e').multiplyScalar(1.85);
+    const cCool = new THREE.Color('#e0f2fe').multiplyScalar(1.42);
+    const cRed = new THREE.Color('#ef4444').multiplyScalar(1.78);
 
     let ledIdx = 0;
-    // 14 pairs of Runway Edge LEDs + wet mirrored reflection columns directly beneath every lamp!
-    for (let i = 0; i < 14; i++) {
-      const z = 8.5 - i * 4.05;
-      const col = i >= 11 ? cAmber : cWarm;
+    for (let i = 0; i < edgePairs; i++) {
+      const z = 24.5 - i * 4.05;
+      const col = i >= 12 ? cAmber : cWarm;
 
-      dummy.position.set(-3.05, 0.18, z);
-      dummy.scale.set(1.0, 1.0, 1.0);
+      dummy.position.set(-3.55, 0.18, z);
+      dummy.scale.setScalar(1.0);
       dummy.rotation.set(0, 0, 0);
       dummy.updateMatrix();
       staticLedInst.setMatrixAt(ledIdx, dummy.matrix);
       staticLedInst.setColorAt(ledIdx++, col);
 
-      dummy.position.set(3.05, 0.18, z);
+      dummy.position.set(3.55, 0.18, z);
       dummy.updateMatrix();
       staticLedInst.setMatrixAt(ledIdx, dummy.matrix);
       staticLedInst.setColorAt(ledIdx++, col);
 
-      dummy.position.set(-3.05, 0.032, z + 0.35);
-      dummy.scale.set(1.05, 1, 2.6);
+      dummy.position.set(-3.55, 0.032, z + 0.35);
+      dummy.scale.set(1.08, 1, 2.65);
       dummy.updateMatrix();
       edgeReflInst.setMatrixAt(i * 2, dummy.matrix);
 
-      dummy.position.set(3.05, 0.032, z + 0.35);
+      dummy.position.set(3.55, 0.032, z + 0.35);
       dummy.updateMatrix();
       edgeReflInst.setMatrixAt(i * 2 + 1, dummy.matrix);
     }
     edgeReflInst.instanceMatrix.needsUpdate = true;
     this.runwayGroup.add(edgeReflInst);
 
-    // 7 Green Threshold LEDs (z = +10.0) + Emerald Wet-Puddle Wash!
+    // 7 Green Threshold LEDs (z = +26.0) + Emerald Wet-Puddle Wash!
     for (let i = -3; i <= 3; i++) {
-      dummy.position.set(i * 0.85, 0.2, 10.0);
-      dummy.scale.set(1.22, 1.22, 1.22);
+      dummy.position.set(i * 0.96, 0.2, 26.0);
+      dummy.scale.setScalar(1.22);
       dummy.updateMatrix();
       staticLedInst.setMatrixAt(ledIdx, dummy.matrix);
       staticLedInst.setColorAt(ledIdx++, cGreen);
     }
-    const greenWash = this.makeWetReflectionQuad(6.6, 4.2, '#22c55e', 0.42);
-    greenWash.position.set(0, 0.034, 10.6);
+    const greenWash = this.makeWetReflectionQuad(7.4, 4.4, '#22c55e', 0.44);
+    greenWash.position.set(0, 0.034, 26.5);
     this.runwayGroup.add(greenWash);
 
-    // 11 Centerline Runway LEDs
-    for (let i = 0; i < 11; i++) {
-      dummy.position.set(0, 0.12, 7.0 - i * 5.0);
-      dummy.scale.set(0.75, 0.75, 0.75);
+    // 13 Centerline Runway LEDs
+    for (let i = 0; i < 13; i++) {
+      dummy.position.set(0, 0.12, 22.5 - i * 4.5);
+      dummy.scale.setScalar(0.75);
       dummy.updateMatrix();
       staticLedInst.setMatrixAt(ledIdx, dummy.matrix);
       staticLedInst.setColorAt(ledIdx++, cCool);
     }
 
-    // Approach Lead-in Rabbit Strobes (5 animated Sprites) + 4 Red ALSF-2 Wing Bar LEDs in batch!
-    for (let i = 0; i < 5; i++) {
-      const z = 17.2 - i * 1.5;
-      const strobe = this.makeLightSprite('#ffffff', 1.05, 2.2);
-      strobe.position.set(0, 0.26, z);
+    // 28 Embedded Emerald Green Taxiway Centerline LEDs along TWY A (`x = +9.2`) & 3 High-Speed Exits!
+    for (let i = 0; i < 19; i++) {
+      dummy.position.set(9.2, 0.11, 23.0 - i * 3.0);
+      dummy.scale.setScalar(0.68);
+      dummy.updateMatrix();
+      staticLedInst.setMatrixAt(ledIdx, dummy.matrix);
+      staticLedInst.setColorAt(ledIdx++, cGreen);
+    }
+    for (const ez of exitZs) {
+      for (let s = 0; s < 3; s++) {
+        const t = (s + 0.5) / 3;
+        dummy.position.set(THREE.MathUtils.lerp(2.2, 8.6, t), 0.11, ez + (0.5 - t) * 4.4);
+        dummy.scale.setScalar(0.66);
+        dummy.updateMatrix();
+        staticLedInst.setMatrixAt(ledIdx, dummy.matrix);
+        staticLedInst.setColorAt(ledIdx++, cGreen);
+      }
+    }
+
+    // ALSF-2 Approach Lead-in Rabbit Strobes (7 animated Sprites extending z = +43.5 -> +28.5!) + 6 Red Wing Bar LEDs!
+    for (let i = 0; i < 7; i++) {
+      const z = 43.5 - i * 2.5;
+      const strobe = this.makeLightSprite('#ffffff', 1.15, 2.3);
+      strobe.position.set(0, 0.28, z);
       this.rabbitSprites.push(strobe);
       this.runwayGroup.add(strobe);
 
-      if (i === 3 || i === 4) {
-        dummy.position.set(-2.0, 0.2, z);
-        dummy.scale.set(1.15, 1.15, 1.15);
+      if (i >= 4) {
+        dummy.position.set(-2.3, 0.2, z);
+        dummy.scale.setScalar(1.15);
         dummy.updateMatrix();
         staticLedInst.setMatrixAt(ledIdx, dummy.matrix);
         staticLedInst.setColorAt(ledIdx++, cRed);
 
-        dummy.position.set(2.0, 0.2, z);
+        dummy.position.set(2.3, 0.2, z);
         dummy.updateMatrix();
         staticLedInst.setMatrixAt(ledIdx, dummy.matrix);
         staticLedInst.setColorAt(ledIdx++, cRed);
@@ -1121,25 +1106,49 @@ export class WorldEnvironment {
     if (staticLedInst.instanceColor) staticLedInst.instanceColor.needsUpdate = true;
     this.runwayGroup.add(staticLedInst);
 
-    const redApproachWash = this.makeWetReflectionQuad(5.6, 3.8, '#ef4444', 0.34);
-    redApproachWash.position.set(0, 0.033, 12.6);
+    const redApproachWash = this.makeWetReflectionQuad(6.2, 4.4, '#ef4444', 0.34);
+    redApproachWash.position.set(0, 0.033, 29.5);
     this.runwayGroup.add(redApproachWash);
 
-    // 4-Bulb PAPI Glide Slope Array + Wet Reflections
+    // Haneda's Real Signature Over-Water ALSF-2 Approach Light Pier on Concrete Marine Pilings (visible on HND!)
+    const pierDeck = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.1, 0.28, 17.5)), seawallMat);
+    pierDeck.position.set(0, 0.06, 37.0);
+    const pierCrossA = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(7.2, 0.24, 0.78)), seawallMat);
+    pierCrossA.position.set(0, 0.06, 33.5);
+    const pierCrossB = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(5.6, 0.24, 0.72)), seawallMat);
+    pierCrossB.position.set(0, 0.06, 38.5);
+    const pierPilingGeo = this.trackGeo(new THREE.CylinderGeometry(0.18, 0.24, 1.85, 6));
+    const pierPilings = new THREE.InstancedMesh(pierPilingGeo, seawallMat, 20);
+    for (let i = 0; i < 20; i++) {
+      const side = i % 2 === 0 ? -0.82 : 0.82;
+      const pz = 29.0 + Math.floor(i / 2) * 1.78;
+      dummy.position.set(side, -0.78, pz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      pierPilings.setMatrixAt(i, dummy.matrix);
+    }
+    pierPilings.instanceMatrix.needsUpdate = true;
+    const bayPierGlow = this.makeWetReflectionQuad(9.2, 19.0, '#fef08a', 0.36);
+    bayPierGlow.position.set(0, -0.32, 37.5);
+    this.hndMarinePierGroup.add(pierDeck, pierCrossA, pierCrossB, pierPilings, bayPierGlow);
+    this.runwayGroup.add(this.hndMarinePierGroup);
+
+    // 4-Bulb PAPI Glide Slope Array + Wet Reflections (`z = +18.0`)
     for (let i = 0; i < 4; i++) {
-      const papi = this.makeLightSprite(i < 2 ? '#ffffff' : '#ef4444', 0.96, 2.2);
-      papi.position.set(-4.35 - i * 0.78, 0.34, 3.5);
+      const papi = this.makeLightSprite(i < 2 ? '#ffffff' : '#ef4444', 1.0, 2.25);
+      papi.position.set(-4.85 - i * 0.82, 0.36, 18.0);
       this.papiSprites.push(papi);
       this.runwayGroup.add(papi);
     }
-    const papiWash = this.makeWetReflectionQuad(3.8, 2.4, '#f87171', 0.3);
-    papiWash.position.set(-5.5, 0.032, 4.1);
+    const papiWash = this.makeWetReflectionQuad(4.2, 2.6, '#f87171', 0.32);
+    papiWash.position.set(-6.1, 0.032, 18.5);
     this.runwayGroup.add(papiWash);
 
-    // Instanced Blue Taxiway Edge Lights + Cobalt Wet Puddle Reflections
+    // Instanced Blue Taxiway Edge Lights + Cobalt Wet Reflections flanking `TWY A` (`x = 7.6 & 10.8`)
     const taxiLightGeo = this.trackGeo(new THREE.SphereGeometry(0.11, 6, 6));
     const taxiLightMat = this.trackMat(new THREE.MeshBasicMaterial({ color: '#38bdf8', toneMapped: false }));
-    const taxiLights = new THREE.InstancedMesh(taxiLightGeo, taxiLightMat, 24);
+    const taxiLights = new THREE.InstancedMesh(taxiLightGeo, taxiLightMat, 26);
     const blueReflMat = this.trackMat(
       new THREE.MeshBasicMaterial({
         map: this.textures.wetReflectionStreakMap,
@@ -1150,313 +1159,535 @@ export class WorldEnvironment {
         depthWrite: false,
       })
     );
-    const blueReflInst = new THREE.InstancedMesh(unitPlaneGeo, blueReflMat, 24);
-    for (let i = 0; i < 12; i++) {
-      const tz = 6.5 - i * 4.55;
-      dummy.position.set(5.35, 0.14, tz);
-      dummy.scale.set(1, 1, 1);
-      dummy.rotation.set(0, 0, 0);
-      dummy.updateMatrix();
-      taxiLights.setMatrixAt(i * 2, dummy.matrix);
-      dummy.position.set(5.35, 0.031, tz + 0.28);
-      dummy.scale.set(0.7, 1, 2.0);
-      dummy.updateMatrix();
-      blueReflInst.setMatrixAt(i * 2, dummy.matrix);
+    const blueReflInst = new THREE.InstancedMesh(unitPlaneGeo, blueReflMat, 26);
+    for (let i = 0; i < 13; i++) {
+      const tz = 23.0 - i * 4.55;
+      for (let s = 0; s < 2; s++) {
+        const tx = s === 0 ? 7.6 : 10.8;
+        dummy.position.set(tx, 0.14, tz);
+        dummy.scale.setScalar(1);
+        dummy.rotation.set(0, 0, 0);
+        dummy.updateMatrix();
+        taxiLights.setMatrixAt(i * 2 + s, dummy.matrix);
 
-      dummy.position.set(8.25, 0.14, tz);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      taxiLights.setMatrixAt(i * 2 + 1, dummy.matrix);
-      dummy.position.set(8.25, 0.031, tz + 0.28);
-      dummy.scale.set(0.7, 1, 2.0);
-      dummy.updateMatrix();
-      blueReflInst.setMatrixAt(i * 2 + 1, dummy.matrix);
+        dummy.position.set(tx, 0.031, tz + 0.28);
+        dummy.scale.set(0.7, 1, 2.0);
+        dummy.updateMatrix();
+        blueReflInst.setMatrixAt(i * 2 + s, dummy.matrix);
+      }
     }
     taxiLights.instanceMatrix.needsUpdate = true;
     blueReflInst.instanceMatrix.needsUpdate = true;
     this.runwayGroup.add(taxiLights, blueReflInst);
 
     // -------------------------------------------------------------------------
-    // D. HANDCRAFTED MINIATURE AIRPORT ARCHITECTURE, VOLUMETRIC LAMPS & STREETLIFE
-    //    (ZERO extra PointLights -> blazing 55–90 FPS on Intel Iris Xe!)
+    // E. SECONDARY MULTI-RUNWAYS PER HUB (EXACT MATCH TO `#177` & `#178`!)
     // -------------------------------------------------------------------------
-    this.buildTerminalAndCurbside();
+    // 1. HND Pile-Supported Tokyo Bay D-Runway `05`: (-26, -44) -> (+24, -56), center (-1, -50), rotY = -1.335!
+    this.buildSecondaryRunway(this.hndDRunwayGroup, {
+      designator: '05',
+      x: -1.0,
+      y: 0.3,
+      z: -50.0,
+      width: 5.4,
+      length: 62.0,
+      rotY: -1.335,
+      shoulderColor: '#364152',
+      shoulderWidth: 8.8,
+      marinePilings: true,
+    });
+    // Concrete Taxiway Viaduct bridging Haneda Island north edge (`x = +9.2, z = -34`) out to D-Runway `05`!
+    const dViaduct = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.4, 0.44, 16.0)), seawallMat);
+    dViaduct.position.set(9.2, 0.08, -42.5);
+    const dViaductLine = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(0.16, 15.0)), yellowLineMat);
+    dViaductLine.rotation.x = -Math.PI / 2;
+    dViaductLine.position.set(9.2, 0.32, -42.5);
+    this.hndDRunwayGroup.add(dViaduct, dViaductLine);
+    this.runwayGroup.add(this.hndDRunwayGroup);
+
+    // 2. LHR Dual Parallel Departure Runway `27L` (`x = +46, z ∈ [-34, +26]`)
+    this.buildSecondaryRunway(this.lhrParallelGroup, {
+      designator: '27L',
+      x: 46.0,
+      y: 0.015,
+      z: -4.0,
+      width: 5.6,
+      length: 60.0,
+      rotY: 0,
+      shoulderColor: '#1b3e29',
+      shoulderWidth: 11.2,
+      connectEastParallel: true,
+    });
+    this.lhrParallelGroup.visible = false;
+    this.runwayGroup.add(this.lhrParallelGroup);
+
+    // 3. OSL Dual Parallel Departure Runway `19L` (`x = +46, z ∈ [-34, +26]`)
+    this.buildSecondaryRunway(this.oslParallelGroup, {
+      designator: '19L',
+      x: 46.0,
+      y: 0.015,
+      z: -4.0,
+      width: 5.6,
+      length: 60.0,
+      rotY: 0,
+      shoulderColor: '#dceafa',
+      shoulderWidth: 11.2,
+      connectEastParallel: true,
+    });
+    this.oslParallelGroup.visible = false;
+    this.runwayGroup.add(this.oslParallelGroup);
+
+    // 4. YUL & KEF Angled Crossing Crosswind Runway `10`: (-32, -28) -> (+26, -40), center (-3, -34), rotY = -1.367!
+    this.buildSecondaryRunway(this.crosswindRunwayGroup, {
+      designator: '10',
+      x: -3.0,
+      y: 0.024,
+      z: -34.0,
+      width: 5.0,
+      length: 64.0,
+      rotY: -1.367,
+      shoulderColor: '#2c3d52',
+      shoulderWidth: 8.6,
+    });
+    this.crosswindRunwayGroup.visible = false;
+    this.runwayGroup.add(this.crosswindRunwayGroup);
+
+    // -------------------------------------------------------------------------
+    // F. SCULTA CAD ARCHITECTURE (`terminal-modern.glb`, `atc-tower.glb`, `hangar-bay.glb`), VOLUMETRIC LAMPS & WET RIPPLES
+    // -------------------------------------------------------------------------
+    this.buildTerminalArchitecture();
     this.buildAtcTower();
-    this.buildHangarsAndGroundVehicles();
+    this.buildHangarsAndLeftRamp();
     this.buildFloodlightMastsAndStreetlamps();
-    this.buildPerimeterHedgesAndGuardrails();
+    this.buildPerimeterGuardrailsAndWindsock();
     this.buildWetPuddleRipples();
-    this.buildPerAirportFlavorProps();
 
     this.runwayGroup.position.set(0, this.currentRunwayY, this.currentRunwayZ);
   }
 
-  private buildTerminalAndCurbside(): void {
-    const concreteMat = this.trackMat(
+  private buildSecondaryRunway(
+    target: THREE.Group,
+    opts: {
+      designator: string;
+      x: number;
+      y: number;
+      z: number;
+      width: number;
+      length: number;
+      rotY: number;
+      shoulderColor: string;
+      shoulderWidth?: number;
+      marinePilings?: boolean;
+      connectEastParallel?: boolean;
+    }
+  ): void {
+    const grp = new THREE.Group();
+    grp.position.set(opts.x, opts.y, opts.z);
+    grp.rotation.y = opts.rotY;
+
+    const sw = opts.shoulderWidth ?? opts.width + 4.4;
+    if (opts.marinePilings) {
+      const deckMat = this.trackMat(
+        new THREE.MeshStandardMaterial({
+          color: '#3f4b5c',
+          map: this.textures.airportConcreteMap,
+          roughness: 0.58,
+          metalness: 0.22,
+        })
+      );
+      const deck = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(sw, 0.5, opts.length + 3.2)),
+        deckMat
+      );
+      deck.position.y = -0.26;
+      grp.add(deck);
+
+      const pilingGeo = this.trackGeo(new THREE.CylinderGeometry(0.28, 0.34, 2.2, 8));
+      const rows = 15;
+      const pilingInst = new THREE.InstancedMesh(pilingGeo, deckMat, rows * 3);
+      const d = new THREE.Object3D();
+      let pi = 0;
+      for (let r = 0; r < rows; r++) {
+        const pz = -opts.length * 0.46 + (r / (rows - 1)) * (opts.length * 0.92);
+        for (const px of [-sw * 0.38, 0, sw * 0.38]) {
+          d.position.set(px, -1.25, pz);
+          d.rotation.set(0, 0, 0);
+          d.scale.setScalar(1);
+          d.updateMatrix();
+          pilingInst.setMatrixAt(pi++, d.matrix);
+        }
+      }
+      pilingInst.instanceMatrix.needsUpdate = true;
+      grp.add(pilingInst);
+    } else {
+      const shMat = this.trackMat(new THREE.MeshStandardMaterial({ color: opts.shoulderColor, roughness: 0.86, metalness: 0.06 }));
+      const sh = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(sw, opts.length + 4.5)), shMat);
+      sh.rotation.x = -Math.PI / 2;
+      sh.position.y = -0.014;
+      grp.add(sh);
+    }
+
+    const rwyTex = this.textures.getRunwayTexture(opts.designator);
+    const secRwyMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#8896a8',
-        map: this.textures.airportConcreteMap,
-        roughness: 0.62,
-        metalness: 0.18,
-      })
-    );
-    const roofDarkMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#1e2836',
+        map: rwyTex,
+        bumpMap: this.textures.runwayBump,
+        bumpScale: 0.03,
         roughnessMap: this.textures.wetAsphaltRoughness,
-        roughness: 0.52,
-        metalness: 0.34,
-      })
-    );
-    const acUnitMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#cbd5e1',
-        roughness: 0.56,
+        emissive: '#081220',
+        emissiveIntensity: 0.65,
+        roughness: 0.76,
         metalness: 0.24,
       })
     );
-    const darkMetalMat = this.trackMat(
+    const rwyMesh = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(opts.width, opts.length)), secRwyMat);
+    rwyMesh.rotation.x = -Math.PI / 2;
+    rwyMesh.position.y = 0.012;
+    grp.add(rwyMesh);
+
+    // Batched Edge + Green Threshold + Red Departure End LEDs (1 InstancedMesh!)
+    const ledGeo = this.trackGeo(new THREE.SphereGeometry(0.15, 6, 5));
+    const ledMat = this.trackMat(new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }));
+    const pairs = 13;
+    const ledInst = new THREE.InstancedMesh(ledGeo, ledMat, pairs * 2 + 12);
+    const d = new THREE.Object3D();
+    const cWarm = new THREE.Color('#fff7ed').multiplyScalar(1.52);
+    const cAmber = new THREE.Color('#fbbf24').multiplyScalar(1.62);
+    const cGreen = new THREE.Color('#22c55e').multiplyScalar(1.75);
+    const cRed = new THREE.Color('#ef4444').multiplyScalar(1.75);
+    const halfW = opts.width * 0.52;
+    let idx = 0;
+
+    for (let i = 0; i < pairs; i++) {
+      const z = opts.length * 0.44 - (i / (pairs - 1)) * (opts.length * 0.88);
+      const col = i >= pairs - 3 ? cAmber : cWarm;
+      for (const side of [-1, 1] as const) {
+        d.position.set(side * halfW, 0.16, z);
+        d.scale.setScalar(1);
+        d.updateMatrix();
+        ledInst.setMatrixAt(idx, d.matrix);
+        ledInst.setColorAt(idx++, col);
+      }
+    }
+    for (let t = 0; t < 6; t++) {
+      const tx = -opts.width * 0.42 + (t / 5) * (opts.width * 0.84);
+      d.position.set(tx, 0.18, opts.length * 0.47);
+      d.updateMatrix();
+      ledInst.setMatrixAt(idx, d.matrix);
+      ledInst.setColorAt(idx++, cGreen);
+
+      d.position.set(tx, 0.18, -opts.length * 0.47);
+      d.updateMatrix();
+      ledInst.setMatrixAt(idx, d.matrix);
+      ledInst.setColorAt(idx++, cRed);
+    }
+    ledInst.instanceMatrix.needsUpdate = true;
+    if (ledInst.instanceColor) ledInst.instanceColor.needsUpdate = true;
+    grp.add(ledInst);
+    target.add(grp);
+
+    if (opts.connectEastParallel) {
+      const taxiMat = this.trackMat(
+        new THREE.MeshStandardMaterial({
+          color: '#17202e',
+          roughnessMap: this.textures.wetAsphaltRoughness,
+          roughness: 0.74,
+          metalness: 0.28,
+        })
+      );
+      const yellowMat = this.trackMat(new THREE.MeshBasicMaterial({ color: '#facc15', transparent: true, opacity: 0.84 }));
+      const greenMat = this.trackMat(new THREE.MeshBasicMaterial({ color: '#22c55e', toneMapped: false }));
+      const crossZs = [25.0, -33.0];
+      const greenLeds = new THREE.InstancedMesh(ledGeo, greenMat, crossZs.length * 10);
+      let gi = 0;
+      for (const cz of crossZs) {
+        const link = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(37.0, 2.9)), taxiMat);
+        link.rotation.x = -Math.PI / 2;
+        link.position.set(27.5, 0.012, cz);
+        const yLine = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(36.0, 0.14)), yellowMat);
+        yLine.rotation.x = -Math.PI / 2;
+        yLine.position.set(27.5, 0.024, cz);
+        target.add(link, yLine);
+
+        for (let k = 0; k < 10; k++) {
+          d.position.set(10.5 + k * 3.7, 0.12, cz);
+          d.scale.setScalar(0.68);
+          d.updateMatrix();
+          greenLeds.setMatrixAt(gi++, d.matrix);
+        }
+      }
+      greenLeds.instanceMatrix.needsUpdate = true;
+      target.add(greenLeds);
+    }
+  }
+
+  private buildTerminalArchitecture(): void {
+    const concreteMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#1e293b',
-        roughness: 0.42,
-        metalness: 0.72,
+        color: '#8e9cad',
+        map: this.textures.airportConcreteMap,
+        roughness: 0.58,
+        metalness: 0.18,
       })
+    );
+    const waveRoofMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#38485e',
+        emissive: '#0c1e34',
+        emissiveIntensity: 0.45,
+        roughnessMap: this.textures.wetAsphaltRoughness,
+        roughness: 0.42,
+        metalness: 0.48,
+      })
+    );
+    this.terminalRoofMat = waveRoofMat;
+
+    const mullionSteelMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: '#1b2636', roughness: 0.34, metalness: 0.74 })
+    );
+    const canopySteelMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.32, metalness: 0.56 })
+    );
+    const acUnitMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.52, metalness: 0.28 })
     );
     const interiorGlassMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         map: this.textures.terminalInteriorMap,
         emissiveMap: this.textures.terminalInteriorMap,
         emissive: '#ffdca8',
-        emissiveIntensity: 1.08,
+        emissiveIntensity: 1.24,
         roughness: 0.14,
-        metalness: 0.42,
+        metalness: 0.36,
       })
     );
 
     const term = new THREE.Group();
-    term.position.set(17.4, 0.12, -22.5);
+    // Anchored at x = +23.2, z = -6.8 -> scaled (1.12, 1.15, 1.80) locks all 4 JetbridgeRotundas to EXACT z = [-17.6, -10.4, -3.2, +4.0] & x = +17.62!
+    term.position.set(23.2, 0.08, -6.8);
 
-    // Main luminous glass-walled 2-story terminal concourse
-    const concourseBody = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(6.8, 3.2, 29.0)),
-      interiorGlassMat
-    );
-    concourseBody.position.y = 1.6;
-
-    // Sculpted solid concrete lower plinth & overhanging cantilevered wet roof parapet
-    const basePlinth = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(7.1, 0.36, 29.4)), concreteMat);
+    // Procedural fallback concourse (hidden seamlessly once watertight Sculta CAD `terminal-modern.glb` finishes loading!)
+    const procTerminal = new THREE.Group();
+    const concourseBody = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(7.2, 3.6, 33.4)), interiorGlassMat);
+    concourseBody.position.y = 1.8;
+    const basePlinth = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(7.5, 0.36, 33.8)), concreteMat);
     basePlinth.position.y = 0.18;
-    const roofOverhang = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(8.2, 0.34, 30.8)), roofDarkMat);
-    roofOverhang.position.y = 3.34;
-    const roofTrim = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(8.35, 0.12, 30.95)), concreteMat);
-    roofTrim.position.y = 3.54;
+    const roofOverhang = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(9.6, 0.42, 35.2)), waveRoofMat);
+    roofOverhang.position.y = 3.82;
+    procTerminal.add(concourseBody, basePlinth, roofOverhang);
+    term.add(procTerminal);
 
-    // Iconic Luminous Airport Neon Fascia Signboards (8:1 aspect matching getTerminalSignTexture!)
-    // Airside sign facing runway (-X)
-    const airsideSign = new THREE.Mesh(
-      this.trackGeo(new THREE.PlaneGeometry(16.0, 2.0)),
-      this.terminalSignMat
-    );
+    // Luminous Retro-Modern Airport Neon Fascia Signboards (mounted flush on Sculta WaveRoof fascia at local x=-4.88, y=4.04 scaled!)
+    const airsideSign = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(18.4, 2.3)), this.terminalSignMat);
     airsideSign.rotation.y = -Math.PI / 2;
-    airsideSign.position.set(-4.15, 3.38, 0);
-    // Front gable sign facing Lobby camera (+Z)!
-    const frontSign = new THREE.Mesh(
-      this.trackGeo(new THREE.PlaneGeometry(7.6, 0.95)),
-      this.terminalSignMat
-    );
-    frontSign.position.set(0, 3.38, 15.46);
-    // Curbside sign facing drop-off road (+X)
-    const curbSign = new THREE.Mesh(
-      this.trackGeo(new THREE.PlaneGeometry(14.4, 1.8)),
-      this.terminalSignMat
-    );
+    airsideSign.position.set(-5.52, 4.68, 0);
+    const frontSign = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(8.8, 1.1)), this.terminalSignMat);
+    frontSign.position.set(0, 4.68, 17.75);
+    const curbSign = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(16.8, 2.1)), this.terminalSignMat);
     curbSign.rotation.y = Math.PI / 2;
-    curbSign.position.set(4.15, 3.38, 0);
-    term.add(concourseBody, basePlinth, roofOverhang, roofTrim, airsideSign, frontSign, curbSign);
+    curbSign.position.set(5.52, 4.68, 0);
+    term.add(airsideSign, frontSign, curbSign);
 
-    // Miniature Rooftop Storytelling Details (homage to ref-c5a4c211 rooftop HVAC boxes & water tower!)
-    const penthouse = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.4, 1.05, 8.2)), concreteMat);
-    penthouse.position.set(0.4, 4.05, -2.5);
-    const penthouseRoof = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.6, 0.14, 8.4)), roofDarkMat);
-    penthouseRoof.position.set(0.4, 4.62, -2.5);
-    term.add(penthouse, penthouseRoof);
-
-    // 4 White-Grey Dual-Fan Rooftop HVAC AC Units
-    const acBoxGeo = this.trackGeo(new THREE.BoxGeometry(1.15, 0.62, 1.55));
-    const fanDiskGeo = this.trackGeo(new THREE.CylinderGeometry(0.24, 0.24, 0.08, 10));
-    for (const az of [9.0, 5.8, -8.8, -11.4]) {
-      const ac = new THREE.Mesh(acBoxGeo, acUnitMat);
-      ac.position.set(-1.1, 3.85, az);
-      const fanA = new THREE.Mesh(fanDiskGeo, darkMetalMat);
-      fanA.rotation.z = Math.PI / 2;
-      fanA.position.set(-1.68, 3.88, az - 0.34);
-      const fanB = new THREE.Mesh(fanDiskGeo, darkMetalMat);
-      fanB.rotation.z = Math.PI / 2;
-      fanB.position.set(-1.68, 3.88, az + 0.34);
-      term.add(ac, fanA, fanB);
-    }
-
-    // Rooftop Communications Satellite Dish + Antenna Mast + Blinking Red Roof Beacons
-    const dishPole = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.06, 0.08, 1.6, 8)), darkMetalMat);
-    dishPole.position.set(1.2, 4.35, 10.6);
-    const dishCone = new THREE.Mesh(
-      this.trackGeo(new THREE.ConeGeometry(0.68, 0.34, 14, 1, true)),
-      acUnitMat
-    );
-    dishCone.position.set(1.2, 5.05, 10.6);
-    dishCone.rotation.set(0.55, 0, -0.45);
-    term.add(dishPole, dishCone);
-
-    for (const [bx, bz] of [
-      [-3.7, 14.5],
-      [-3.7, -14.5],
-      [3.7, 14.5],
+    // Blinking Red Aviation Roof Obstruction Beacons (including exact VHF Comm Mast tip at local +0.56, 5.20, -8.32!)
+    for (const [bx, by, bz] of [
+      [-4.9, 5.45, 17.0],
+      [4.9, 5.45, 17.0],
+      [0.56 * 1.12, 5.2 * 1.15 + 0.12, -8.32 * 1.8],
     ]) {
-      const ob = this.makeLightSprite('#ef4444', 0.68, 2.1);
-      ob.position.set(bx, 3.9, bz);
+      const ob = this.makeLightSprite('#ef4444', 0.78, 2.2);
+      ob.position.set(bx, by, bz);
       this.atcRedBeacons.push(ob);
       term.add(ob);
     }
 
-    // 4 Illuminated Glass Jetbridges extending onto wet apron
-    const jbTunnelGeo = this.trackGeo(new THREE.BoxGeometry(4.4, 0.82, 0.84));
-    const jbGlowGeo = this.trackGeo(new THREE.BoxGeometry(4.2, 0.32, 0.88));
-    const jbGlowMat = this.trackMat(new THREE.MeshBasicMaterial({ color: '#fde68a' }));
-    const jbLegGeo = this.trackGeo(new THREE.CylinderGeometry(0.08, 0.1, 1.4, 8));
-    for (let g = 0; g < 4; g++) {
-      const gz = 11.0 - g * 7.2;
+    // 4 Illuminated Glass Passenger Jetbridges locked FLUSH to Sculta JetbridgeRotundas (`local z = ±3.6, ±10.8`, outer face `x = -5.58`)
+    // docking cleanly onto each parked airliner's port-side forward cabin door (`world x ≈ 16.7`)!
+    const jbTunnelGeo = this.trackGeo(new THREE.BoxGeometry(1.45, 0.84, 0.86));
+    const jbGlowGeo = this.trackGeo(new THREE.BoxGeometry(1.32, 0.34, 0.9));
+    const jbGlowMat = this.trackMat(new THREE.MeshBasicMaterial({ color: '#fde68a', toneMapped: false }));
+    const jbLegGeo = this.trackGeo(new THREE.CylinderGeometry(0.08, 0.11, 1.85, 8));
+    for (const localGz of [10.8, 3.6, -3.6, -10.8]) {
       const jb = new THREE.Mesh(jbTunnelGeo, concreteMat);
-      jb.position.set(-5.3, 1.68, gz);
+      jb.position.set(-5.96, 2.15, localGz + 0.42);
+      jb.rotation.y = 0.28;
       const jbWin = new THREE.Mesh(jbGlowGeo, jbGlowMat);
-      jbWin.position.set(-5.3, 1.72, gz);
-      const cab = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.85, 0.96, 1.08)), darkMetalMat);
-      cab.position.set(-7.4, 1.66, gz);
-      const leg = new THREE.Mesh(jbLegGeo, darkMetalMat);
-      leg.position.set(-6.8, 0.68, gz);
+      jbWin.position.set(-5.96, 2.19, localGz + 0.42);
+      jbWin.rotation.y = 0.28;
+      const cab = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.76, 0.96, 0.94)), mullionSteelMat);
+      cab.position.set(-6.58, 2.12, localGz + 0.62);
+      const leg = new THREE.Mesh(jbLegGeo, mullionSteelMat);
+      leg.position.set(-6.32, 0.92, localGz + 0.54);
       term.add(jb, jbWin, cab, leg);
     }
 
-    this.runwayGroup.add(term);
+    // Upgrade seamlessly to watertight Sculta CAD B-rep `public/models/terminal-modern.glb` (6 named parts, exact #183 anchors!)
+    const base = import.meta.env.BASE_URL || '/';
+    const loader = new GLTFLoader();
+    loader.load(
+      `${base}models/terminal-modern.glb`,
+      (gltf) => {
+        if (this.disposed) {
+          this.disposeSceneObject(gltf.scene);
+          return;
+        }
+        gltf.scene.traverse((obj) => {
+          if (!(obj as THREE.Mesh).isMesh) return;
+          const mesh = obj as THREE.Mesh;
+          const name = mesh.name || obj.parent?.name || '';
+          const old = mesh.material;
 
-    // Shimmering Wet-Apron Mirror Reflections directly in front of Terminal Neon Sign & Lounge Windows!
-    const termWarmRefl = this.makeWetReflectionQuad(7.6, 28.0, '#ffbe66', 0.34);
-    termWarmRefl.position.set(11.4, 0.033, -22.5);
-    const termCyanRefl = this.makeWetReflectionQuad(4.8, 20.0, '#2dd4bf', 0.26);
-    termCyanRefl.position.set(10.2, 0.035, -22.5);
-    const termFrontRefl = this.makeWetReflectionQuad(7.8, 4.6, '#fde68a', 0.28);
-    termFrontRefl.position.set(17.4, 0.034, -5.0);
-    const termCurbRefl = this.makeWetReflectionQuad(4.4, 26.0, '#fcd34d', 0.3);
-    termCurbRefl.position.set(23.3, 0.033, -22.5);
-    this.runwayGroup.add(termWarmRefl, termCyanRefl, termFrontRefl, termCurbRefl);
+          if (name.includes('WaveRoof')) mesh.material = waveRoofMat;
+          else if (name.includes('GlassMullions')) mesh.material = mullionSteelMat;
+          else if (name.includes('ArrivalCanopy')) mesh.material = canopySteelMat;
+          else if (name.includes('RooftopEquipment')) mesh.material = acUnitMat;
+          else if (name.includes('JetbridgeRotundas')) mesh.material = canopySteelMat;
+          else mesh.material = concreteMat;
 
-    // Curbside Airport Shuttle Bus & Miniature Taxis with Headlights + Red Taillights + Wet Road Reflections!
-    const headlightMat = this.trackMat(new THREE.MeshBasicMaterial({ color: '#fffbeb' }));
-    const taillightMat = this.trackMat(new THREE.MeshBasicMaterial({ color: '#ef4444' }));
-    const busWinMat = this.trackMat(new THREE.MeshBasicMaterial({ color: '#fde68a' }));
-
-    // Airport Shuttle Bus cruising along terminal curbside drop-off lane (pauses ~2.5s at terminal entrance!)
-    const bus = new THREE.Group();
-    bus.position.set(23.5, 0.04, -15.5);
-    const busBody = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.15, 1.05, 3.2)), this.busBodyMat);
-    busBody.position.y = 0.62;
-    const busWin = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.19, 0.38, 2.7)), busWinMat);
-    busWin.position.y = 0.78;
-    const busHL = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.9, 0.14, 0.06)), headlightMat);
-    busHL.position.set(0, 0.36, 1.62);
-    const busTL = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.9, 0.14, 0.06)), taillightMat);
-    busTL.position.set(0, 0.38, -1.62);
-    const busHeadPool = this.makeWetReflectionQuad(1.4, 3.2, '#fef08a', 0.4);
-    busHeadPool.position.set(0, -0.005, 2.9);
-    const busTailPool = this.makeWetReflectionQuad(1.2, 2.0, '#ef4444', 0.36);
-    busTailPool.position.set(0, -0.005, -2.5);
-    // Optional London Red Double-Decker Upper Deck attached directly to the moving bus (visible on LHR!)
-    const ddUpper = new THREE.Group();
-    const ddUpperBody = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.16, 0.86, 3.25)), this.busBodyMat);
-    ddUpperBody.position.y = 1.54;
-    const ddUpperWin = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.2, 0.38, 2.85)), busWinMat);
-    ddUpperWin.position.y = 1.62;
-    ddUpper.add(ddUpperBody, ddUpperWin);
-    ddUpper.visible = false;
-    this.londonBusUpperDeck = ddUpper;
-    bus.add(busBody, busWin, busHL, busTL, busHeadPool, busTailPool, ddUpper);
-    this.runwayGroup.add(bus);
-    this.movingVehicles.push({
-      group: bus,
-      x: 23.5,
-      zStart: -42.5,
-      zEnd: 11.5,
-      stopZ: -15.5,
-      cycleSec: 22.0,
-      phaseOffset: 0.0,
-      pingPong: false,
-    });
-
-    // 3 Miniature Airport Taxis / Sedans (2 cruising curbside drop-off loop + 1 waiting at terminal!)
-    const taxiColors = ['#facc15', '#38bdf8', '#e2e8f0'];
-    const taxiZs = [-23.0, -34.0, -26.8];
-    const carBodyGeo = this.trackGeo(new THREE.BoxGeometry(0.86, 0.42, 1.75));
-    const carCabinGeo = this.trackGeo(new THREE.BoxGeometry(0.76, 0.32, 0.92));
-    for (let i = 0; i < 3; i++) {
-      const cMat = this.trackMat(
-        new THREE.MeshStandardMaterial({ color: taxiColors[i], roughness: 0.28, metalness: 0.35 })
-      );
-      const car = new THREE.Group();
-      car.position.set(i === 2 ? 22.2 : 23.5, 0.04, taxiZs[i]);
-      const body = new THREE.Mesh(carBodyGeo, cMat);
-      body.position.y = 0.28;
-      const cab = new THREE.Mesh(carCabinGeo, darkMetalMat);
-      cab.position.set(0, 0.62, -0.06);
-      const hl = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.68, 0.1, 0.05)), headlightMat);
-      hl.position.set(0, 0.28, 0.89);
-      const tl = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.68, 0.1, 0.05)), taillightMat);
-      tl.position.set(0, 0.28, -0.89);
-      const headRefl = this.makeWetReflectionQuad(1.0, 2.0, '#fef08a', 0.32);
-      headRefl.position.set(0, -0.005, 1.8);
-      const tailRefl = this.makeWetReflectionQuad(0.95, 1.5, '#ef4444', 0.34);
-      tailRefl.position.set(0, -0.005, -1.45);
-      car.add(body, cab, hl, tl, headRefl, tailRefl);
-      this.runwayGroup.add(car);
-
-      if (i < 2) {
-        this.movingVehicles.push({
-          group: car,
-          x: 23.5,
-          zStart: -42.5,
-          zEnd: 11.5,
-          stopZ: i === 0 ? -10.5 : -24.0,
-          cycleSec: 19.0 + i * 3.5,
-          phaseOffset: i === 0 ? 0.36 : 0.68,
-          pingPong: false,
+          this.geometries.push(mesh.geometry);
+          if (Array.isArray(old)) old.forEach((m) => m.dispose());
+          else old.dispose();
         });
+
+        const cadTerm = new THREE.Group();
+        // Exact #183 BBox: x∈[-4.985,+5.16], y∈[0,5.20], z∈[-9.8,+9.8] -> scaled (1.12, 1.15, 1.80) locks rotundas to exact [-17.6,-10.4,-3.2,+4.0]!
+        cadTerm.scale.set(1.12, 1.15, 1.8);
+        cadTerm.add(gltf.scene);
+
+        // Exact #183 Recessed Departure-Lounge Glow Planes tucked cleanly BEHIND 3D mullions (`x=±3.28`) & mezzanine slab!
+        const sideGlassGeo = this.trackGeo(new THREE.PlaneGeometry(15.8, 2.86));
+        const airsideGlass = new THREE.Mesh(sideGlassGeo, interiorGlassMat);
+        airsideGlass.rotation.y = -Math.PI / 2;
+        airsideGlass.position.set(-2.74, 2.11, 0);
+        const curbGlass = new THREE.Mesh(sideGlassGeo, interiorGlassMat);
+        curbGlass.rotation.y = Math.PI / 2;
+        curbGlass.position.set(2.74, 2.11, 0);
+
+        const endGlassGeo = this.trackGeo(new THREE.PlaneGeometry(4.6, 2.86));
+        const frontGlass = new THREE.Mesh(endGlassGeo, interiorGlassMat);
+        frontGlass.position.set(0, 2.11, 8.35);
+        const rearGlass = new THREE.Mesh(endGlassGeo, interiorGlassMat);
+        rearGlass.rotation.y = Math.PI;
+        rearGlass.position.set(0, 2.11, -8.35);
+
+        // Exact #183 Rooftop Skylight Spine glow strip (`x∈[-0.92,+0.92], y=4.36, z∈[-7.30,+7.30]`) under the 7 real 3D skylight ribs!
+        const skylightMat = this.trackMat(new THREE.MeshBasicMaterial({ color: '#ffdfa0', toneMapped: false }));
+        const skylightStrip = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(1.84, 14.6)), skylightMat);
+        skylightStrip.rotation.x = -Math.PI / 2;
+        skylightStrip.position.set(0, 4.37, 0);
+
+        // Glowing recessed rotunda boarding windows on all 4 airside JetbridgeRotundas (`z = -6, -2, +2, +6`)!
+        const rotWinGeo = this.trackGeo(new THREE.BoxGeometry(0.14, 0.66, 0.92));
+        for (const rz of [-6.0, -2.0, 2.0, 6.0]) {
+          const rw = new THREE.Mesh(rotWinGeo, jbGlowMat);
+          rw.position.set(-4.92, 2.3, rz);
+          cadTerm.add(rw);
+        }
+
+        cadTerm.add(airsideGlass, curbGlass, frontGlass, rearGlass, skylightStrip);
+        term.add(cadTerm);
+        procTerminal.visible = false;
+      },
+      undefined,
+      () => {
+        // Silently keep procedural terminal if GLB unavailable
       }
-    }
+    );
+
+    this.modernTerminalGroup.add(term);
+
+    // Shimmering Wet-Apron Mirror Reflections directly in front of Terminal Neon Sign, Gates & Curbside!
+    const termWarmRefl = this.makeWetReflectionQuad(8.2, 29.0, '#ffbe66', 0.36);
+    termWarmRefl.position.set(16.6, 0.033, -7.0);
+    const termCyanRefl = this.makeWetReflectionQuad(5.2, 22.0, '#2dd4bf', 0.28);
+    termCyanRefl.position.set(14.8, 0.035, -7.0);
+    const termFrontRefl = this.makeWetReflectionQuad(8.4, 4.8, '#fde68a', 0.3);
+    termFrontRefl.position.set(23.2, 0.034, 10.2);
+    const termCurbRefl = this.makeWetReflectionQuad(4.8, 28.0, '#fcd34d', 0.32);
+    termCurbRefl.position.set(29.2, 0.033, -7.0);
+    this.modernTerminalGroup.add(termWarmRefl, termCyanRefl, termFrontRefl, termCurbRefl);
+    this.runwayGroup.add(this.modernTerminalGroup);
+
+    // Compact Traditional Bhutanese Dzong Terminal exclusively for PBH (when modernTerminalGroup is hidden!)
+    const whitewashMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: '#f5efe6', emissive: '#4d3a28', emissiveIntensity: 0.4, roughness: 0.72 })
+    );
+    const crimsonMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: '#b91c1c', emissive: '#6e1111', emissiveIntensity: 0.5, roughness: 0.54 })
+    );
+    const goldMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: '#f59e0b', emissive: '#b45309', emissiveIntensity: 0.65, roughness: 0.34, metalness: 0.56 })
+    );
+    const pbhTerm = new THREE.Group();
+    pbhTerm.position.set(22.5, 0.12, -7.0);
+    const pbhFallback = new THREE.Group();
+    const pBase = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(8.0, 3.4, 21.0)), whitewashMat);
+    pBase.position.y = 1.7;
+    const pBand = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(8.3, 0.52, 21.4)), crimsonMat);
+    pBand.position.y = 3.52;
+    const pRoof1 = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(9.6, 0.42, 22.8)), goldMat);
+    pRoof1.position.y = 4.02;
+    const pRoof2 = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(6.2, 0.56, 18.8)), crimsonMat);
+    pRoof2.position.y = 4.54;
+    const pRoof3 = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(4.6, 0.42, 16.8)), goldMat);
+    pRoof3.position.y = 5.02;
+    const pWins = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(8.16, 1.35, 17.6)), interiorGlassMat);
+    pWins.position.y = 1.9;
+    pbhFallback.add(pBase, pBand, pRoof1, pRoof2, pRoof3, pWins);
+    pbhTerm.add(pbhFallback);
+
+    // Bonus watertight Sculta CAD Bhutanese Dzong Terminal (`public/models/terminal-bhutan.glb`, #183)!
+    const timberDarkMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#452414', roughness: 0.74 }));
+    loader.load(
+      `${base}models/terminal-bhutan.glb`,
+      (gltf) => {
+        if (this.disposed) {
+          this.disposeSceneObject(gltf.scene);
+          return;
+        }
+        gltf.scene.traverse((obj) => {
+          if (!(obj as THREE.Mesh).isMesh) return;
+          const mesh = obj as THREE.Mesh;
+          const name = mesh.name || obj.parent?.name || '';
+          const old = mesh.material;
+          if (name.includes('CrimsonFrieze')) mesh.material = crimsonMat;
+          else if (name.includes('TimberFrames')) mesh.material = timberDarkMat;
+          else if (name.includes('PagodaRoofs') || name.includes('GoldenSpires')) mesh.material = goldMat;
+          else mesh.material = whitewashMat;
+          this.geometries.push(mesh.geometry);
+          if (Array.isArray(old)) old.forEach((m) => m.dispose());
+          else old.dispose();
+        });
+        const cadDzong = new THREE.Group();
+        cadDzong.scale.set(1.12, 1.15, 1.24);
+        cadDzong.add(gltf.scene);
+        const dzongGlow = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(6.4, 2.2, 14.5)), interiorGlassMat);
+        dzongGlow.position.set(0, 1.85, 0);
+        cadDzong.add(dzongGlow);
+        pbhTerm.add(cadDzong);
+        pbhFallback.visible = false;
+      },
+      undefined,
+      () => {}
+    );
+
+    this.pbhTerminalGroup.add(pbhTerm);
+    this.pbhTerminalGroup.visible = false;
+    this.runwayGroup.add(this.pbhTerminalGroup);
   }
 
   private buildAtcTower(): void {
     const concreteMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#8290a3',
+        color: '#8896a8',
         emissive: '#1d1a16',
         emissiveIntensity: 0.28,
         map: this.textures.airportConcreteMap,
-        roughness: 0.62,
+        roughness: 0.6,
         metalness: 0.16,
       })
     );
-    const roofMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#1b2433',
-        roughness: 0.36,
-        metalness: 0.52,
-      })
-    );
-    const whiteRailMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#dbeafe',
-        roughness: 0.36,
-        metalness: 0.48,
-      })
-    );
+    const roofMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#1b2433', roughness: 0.36, metalness: 0.52 }));
+    const whiteRailMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#dbeafe', roughness: 0.36, metalness: 0.48 }));
     const cabGlassMat = this.trackMat(
       new THREE.MeshPhysicalMaterial({
         color: '#0a1c30',
@@ -1472,50 +1703,34 @@ export class WorldEnvironment {
     const warmInteriorMat = this.trackMat(new THREE.MeshBasicMaterial({ color: '#ffbe55', toneMapped: false }));
 
     const tower = new THREE.Group();
-    tower.position.set(13.2, 0, 1.2);
+    // Prominent ATC Tower position overlooking Runway 34R, TWY A & Terminal Gates!
+    tower.position.set(17.8, 0, 16.5);
 
-    // Procedural fallback tower (hidden seamlessly the moment watertight CAD atc-tower.glb finishes loading!)
     const procAtc = new THREE.Group();
-    const plinth = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(1.25, 1.52, 0.95, 8)), concreteMat);
-    plinth.position.y = 0.48;
-    const shaft = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.68, 1.05, 5.1, 8)), concreteMat);
-    shaft.position.y = 3.45;
-    const stairStrip = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.22, 4.4, 0.12)), warmInteriorMat);
-    stairStrip.position.set(0, 3.4, 0.88);
-    const collar = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(1.52, 0.86, 0.62, 8)), roofMat);
-    collar.position.y = 6.1;
-    const catwalk = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(1.82, 1.78, 0.12, 8)), roofMat);
-    catwalk.position.y = 6.42;
-    const railRing = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(1.76, 0.035, 6, 16)), whiteRailMat);
-    railRing.rotation.x = Math.PI / 2;
-    railRing.position.y = 6.72;
-    const innerCore = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.95, 1.06, 0.66, 8)), warmInteriorMat);
-    innerCore.position.y = 6.82;
-    const cab = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(1.68, 1.36, 1.08, 8)), cabGlassMat);
-    cab.position.y = 7.0;
-    const capRoof = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(1.92, 1.72, 0.26, 8)), roofMat);
-    capRoof.position.y = 7.64;
-    const eqRoom = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.84, 0.92, 0.4, 8)), concreteMat);
-    eqRoom.position.y = 7.95;
-    procAtc.add(plinth, shaft, stairStrip, collar, catwalk, railRing, innerCore, cab, capRoof, eqRoom);
+    const shaft = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.75, 1.15, 6.2, 8)), concreteMat);
+    shaft.position.y = 3.1;
+    const cab = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(1.75, 1.4, 1.15, 8)), cabGlassMat);
+    cab.position.y = 6.95;
+    const cap = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(1.96, 1.75, 0.28, 8)), roofMat);
+    cap.position.y = 7.65;
+    procAtc.add(shaft, cab, cap);
 
-    // Animated rooftop ASR radar dish, green rotating beacon & twin red obstruction beacons (shared by fallback + CAD!)
     const radarPivot = new THREE.Group();
     radarPivot.position.set(0, 8.38, 0);
     const radarPedestal = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.11, 0.15, 0.4, 8)), roofMat);
     radarPedestal.position.y = -0.1;
-    const radarDish = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.65, 0.32, 0.11)), whiteRailMat);
+    const radarDish = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.7, 0.34, 0.11)), whiteRailMat);
     radarDish.position.y = 0.12;
     radarPivot.add(radarPedestal, radarDish);
     this.atcRadarPivot = radarPivot;
 
-    const beacon = this.makeLightSprite('#4ade80', 1.35, 2.3);
+    const beacon = this.makeLightSprite('#4ade80', 1.45, 2.35);
     beacon.position.y = 9.05;
     this.atcBeaconSprite = beacon;
 
     const towerRedObs: THREE.Sprite[] = [];
     for (const rx of [-1.52, 1.52]) {
-      const redOb = this.makeLightSprite('#ef4444', 0.72, 2.1);
+      const redOb = this.makeLightSprite('#ef4444', 0.75, 2.15);
       redOb.position.set(rx, 7.95, 0);
       this.atcRedBeacons.push(redOb);
       towerRedObs.push(redOb);
@@ -1525,99 +1740,60 @@ export class WorldEnvironment {
     tower.add(procAtc, radarPivot, beacon);
     this.runwayGroup.add(tower);
 
-    // Warm puddle reflection beneath ATC Tower base
-    const towerPool = this.makeWetReflectionQuad(5.2, 5.2, '#fbbf24', 0.34);
-    towerPool.position.set(13.2, 0.032, 1.6);
+    const towerPool = this.makeWetReflectionQuad(5.4, 5.4, '#fbbf24', 0.36);
+    towerPool.position.set(17.8, 0.032, 16.9);
     this.runwayGroup.add(towerPool);
 
-    // Upgrade seamlessly to watertight Sculta CAD B-rep `public/models/atc-tower.glb` (6 named parts, scale=1.0)!
+    // Upgrade seamlessly to watertight Sculta CAD `public/models/atc-tower.glb`!
     const base = import.meta.env.BASE_URL || '/';
     const loader = new GLTFLoader();
     loader.load(
       `${base}models/atc-tower.glb`,
       (gltf) => {
         if (this.disposed) {
-          gltf.scene.traverse((obj) => {
-            if ((obj as THREE.Mesh).isMesh) {
-              const m = obj as THREE.Mesh;
-              m.geometry.dispose();
-              if (Array.isArray(m.material)) m.material.forEach((mm) => mm.dispose());
-              else m.material.dispose();
-            }
-          });
+          this.disposeSceneObject(gltf.scene);
           return;
         }
-
-        const cabFrameMat = this.trackMat(
-          new THREE.MeshStandardMaterial({
-            color: '#222e3e',
-            roughness: 0.32,
-            metalness: 0.68,
-          })
-        );
+        const cabFrameMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#222e3e', roughness: 0.32, metalness: 0.68 }));
         gltf.scene.traverse((obj) => {
           if (!(obj as THREE.Mesh).isMesh) return;
           const mesh = obj as THREE.Mesh;
           const name = mesh.name || obj.parent?.name || '';
-          const oldMat = mesh.material;
-
-          if (name.includes('Catwalk')) {
-            mesh.material = whiteRailMat;
-          } else if (name.includes('CabStructure')) {
-            mesh.material = cabFrameMat;
-          } else if (name.includes('CabRoof')) {
-            mesh.material = roofMat;
-          } else {
-            mesh.material = concreteMat;
-          }
+          const old = mesh.material;
+          if (name.includes('Catwalk')) mesh.material = whiteRailMat;
+          else if (name.includes('CabStructure')) mesh.material = cabFrameMat;
+          else if (name.includes('CabRoof')) mesh.material = roofMat;
+          else mesh.material = concreteMat;
           this.geometries.push(mesh.geometry);
-          if (Array.isArray(oldMat)) oldMat.forEach((mm) => mm.dispose());
-          else oldMat.dispose();
+          if (Array.isArray(old)) old.forEach((m) => m.dispose());
+          else old.dispose();
         });
 
-        const cadAtcGroup = new THREE.Group();
-        cadAtcGroup.add(gltf.scene);
-
-        // Illuminate the TRUE HOLLOWED CAD panoramic observation cab (y=6.84..7.86, inner r<=1.28) with warm amber radar consoles!
-        const cadCabGlow = new THREE.Mesh(
-          this.trackGeo(new THREE.CylinderGeometry(1.12, 1.16, 0.84, 8)),
-          warmInteriorMat
-        );
+        const cadAtc = new THREE.Group();
+        cadAtc.add(gltf.scene);
+        const cadCabGlow = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(1.12, 1.16, 0.84, 8)), warmInteriorMat);
         cadCabGlow.position.y = 7.36;
-        // Subtle glossy tinted panoramic window band cleanly behind the 8 real angled 3D CAD mullions
-        const cadCabGlass = new THREE.Mesh(
-          this.trackGeo(new THREE.CylinderGeometry(1.66, 1.44, 1.0, 8, 1, true)),
-          cabGlassMat
-        );
+        const cadCabGlass = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(1.66, 1.44, 1.0, 8, 1, true)), cabGlassMat);
         cadCabGlass.position.y = 7.35;
-        // Warm illuminated recessed stairwell window glow backing all 5 stairwell slits on -X (x=-1.24, y=1.93..5.37)
-        const cadStairGlow = new THREE.Mesh(
-          this.trackGeo(new THREE.BoxGeometry(0.14, 4.1, 0.28)),
-          warmInteriorMat
-        );
+        const cadStairGlow = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.14, 4.1, 0.28)), warmInteriorMat);
         cadStairGlow.position.set(-1.16, 3.65, 0);
+        cadAtc.add(cadCabGlow, cadCabGlass, cadStairGlow);
+        tower.add(cadAtc);
 
-        cadAtcGroup.add(cadCabGlow, cadCabGlass, cadStairGlow);
-        tower.add(cadAtcGroup);
-
-        // Snap spinning ASR radar dish, green rotating airport beacon & red obstruction lights to exact CAD rooftop anchors!
         radarPivot.position.set(0, 9.62, 0);
         beacon.position.set(0, 10.32, 0);
         if (towerRedObs.length === 2) {
           towerRedObs[0].position.set(-1.77, 8.88, 0.74);
           towerRedObs[1].position.set(1.77, 8.88, -0.74);
         }
-
         procAtc.visible = false;
       },
       undefined,
-      () => {
-        // Silently keep procedural tower if GLB unavailable
-      }
+      () => {}
     );
   }
 
-  private buildHangarsAndGroundVehicles(): void {
+  private buildHangarsAndLeftRamp(): void {
     const wallMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: '#8e9cad',
@@ -1637,169 +1813,92 @@ export class WorldEnvironment {
       })
     );
     const hazardMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        map: this.textures.hazardPoleStripeMap,
-        roughness: 0.45,
-        metalness: 0.18,
-      })
+      new THREE.MeshStandardMaterial({ map: this.textures.hazardPoleStripeMap, roughness: 0.45, metalness: 0.18 })
     );
     const bayGlowMat = this.trackMat(new THREE.MeshBasicMaterial({ color: '#ffbe55', toneMapped: false }));
     const warmWindowMat = this.trackMat(new THREE.MeshBasicMaterial({ color: '#ffd98a', toneMapped: false }));
     const darkMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.48, metalness: 0.6 }));
 
-    // Twin Illuminated Open Maintenance Hangars on Left Ramp (x = -14.6, z = -16.5 & -31.0)
-    const hangarZs = [-16.5, -31.0];
+    // Twin Illuminated Open Maintenance Hangars on Left Ramp (`x = -19.5`, behind left service lane `x = -11.5`!)
+    const hangarZs = [-4.0, -20.0];
     const hangarAnchors: Array<{ group: THREE.Group; proc: THREE.Group }> = [];
     for (const hz of hangarZs) {
       const hg = new THREE.Group();
-      hg.position.set(-14.6, 0, hz);
+      hg.position.set(-19.5, 0, hz);
 
       const proc = new THREE.Group();
       const mainBox = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(7.6, 2.6, 10.6)), wallMat);
       mainBox.position.y = 1.3;
-      const arch = new THREE.Mesh(
-        this.trackGeo(new THREE.CylinderGeometry(5.3, 5.3, 7.8, 16, 1, false, 0, Math.PI)),
-        archRoofMat
-      );
-      arch.rotation.set(0, Math.PI / 2, Math.PI / 2);
-      arch.scale.set(0.32, 1, 1);
-      arch.position.y = 2.55;
       const bayGlow = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(7.2, 2.05)), bayGlowMat);
       bayGlow.rotation.y = Math.PI / 2;
       bayGlow.position.set(3.84, 1.08, 0);
-      const header = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.18, 0.32, 8.2)), hazardMat);
-      header.position.set(3.85, 2.24, 0);
-      const noseSil = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.24, 0.95, 2.8)), darkMat);
-      noseSil.position.set(3.86, 0.72, 0);
-      proc.add(mainBox, arch, bayGlow, header, noseSil);
+      proc.add(mainBox, bayGlow);
       hg.add(proc);
-      this.runwayGroup.add(hg);
+      this.modernLeftIndustrialGroup.add(hg);
       hangarAnchors.push({ group: hg, proc });
 
-      // Warm golden light spill reflection pooling across the wet hangar apron!
-      const spill = this.makeWetReflectionQuad(6.6, 9.8, '#ffad42', 0.46);
-      spill.position.set(-8.6, 0.034, hz - 0.5);
-      this.runwayGroup.add(spill);
+      const spill = this.makeWetReflectionQuad(6.8, 10.0, '#ffad42', 0.46);
+      spill.position.set(-13.4, 0.034, hz - 0.5);
+      this.modernLeftIndustrialGroup.add(spill);
     }
 
     // Upgrade BOTH hangars seamlessly with ONE shared watertight Sculta CAD `public/models/hangar-bay.glb`!
     const base = import.meta.env.BASE_URL || '/';
-    const hangarLoader = new GLTFLoader();
-    hangarLoader.load(
+    const loader = new GLTFLoader();
+    loader.load(
       `${base}models/hangar-bay.glb`,
       (gltf) => {
         if (this.disposed) {
-          gltf.scene.traverse((obj) => {
-            if ((obj as THREE.Mesh).isMesh) {
-              const m = obj as THREE.Mesh;
-              m.geometry.dispose();
-              if (Array.isArray(m.material)) m.material.forEach((mm) => mm.dispose());
-              else m.material.dispose();
-            }
-          });
+          this.disposeSceneObject(gltf.scene);
           return;
         }
-
         const trussWarmMat = this.trackMat(
-          new THREE.MeshStandardMaterial({
-            color: '#4b5563',
-            emissive: '#8f5516',
-            emissiveIntensity: 0.65,
-            roughness: 0.44,
-            metalness: 0.56,
-          })
+          new THREE.MeshStandardMaterial({ color: '#4b5563', emissive: '#8f5516', emissiveIntensity: 0.65, roughness: 0.44, metalness: 0.56 })
         );
-        const doorSteelMat = this.trackMat(
-          new THREE.MeshStandardMaterial({
-            color: '#263244',
-            roughness: 0.4,
-            metalness: 0.62,
-          })
-        );
-        const hvacMat = this.trackMat(
-          new THREE.MeshStandardMaterial({
-            color: '#cbd5e1',
-            roughness: 0.42,
-            metalness: 0.42,
-          })
-        );
+        const doorSteelMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#263244', roughness: 0.4, metalness: 0.62 }));
+        const hvacMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.42, metalness: 0.42 }));
 
         gltf.scene.traverse((obj) => {
           if (!(obj as THREE.Mesh).isMesh) return;
           const mesh = obj as THREE.Mesh;
           const name = mesh.name || obj.parent?.name || '';
-          const oldMat = mesh.material;
-
-          if (name.includes('RoofTruss')) {
-            mesh.material = trussWarmMat;
-          } else if (name.includes('DoorFrame')) {
-            mesh.material = doorSteelMat;
-          } else if (name.includes('RooftopHVAC')) {
-            mesh.material = hvacMat;
-          } else if (name.includes('SideAnnex')) {
-            mesh.material = wallMat;
-          } else {
-            mesh.material = wallMat;
-          }
+          const old = mesh.material;
+          if (name.includes('RoofTruss')) mesh.material = trussWarmMat;
+          else if (name.includes('DoorFrame')) mesh.material = doorSteelMat;
+          else if (name.includes('RooftopHVAC')) mesh.material = hvacMat;
+          else mesh.material = wallMat;
           this.geometries.push(mesh.geometry);
-          if (Array.isArray(oldMat)) oldMat.forEach((mm) => mm.dispose());
-          else oldMat.dispose();
+          if (Array.isArray(old)) old.forEach((m) => m.dispose());
+          else old.dispose();
         });
 
-        // Shared warm interior bay glow planes & workshop window panes (zero extra GPU bloat!)
         const backGlowGeo = this.trackGeo(new THREE.PlaneGeometry(6.2, 3.1));
         const floorGlowGeo = this.trackGeo(new THREE.PlaneGeometry(7.6, 6.2));
         floorGlowGeo.rotateX(-Math.PI / 2);
         const ceilStripGeo = this.trackGeo(new THREE.BoxGeometry(6.4, 0.08, 0.24));
         const annexWinGeo = this.trackGeo(new THREE.PlaneGeometry(1.12, 0.82));
         const doorWinGeo = this.trackGeo(new THREE.PlaneGeometry(0.72, 1.38));
-        const bayFloorMat = this.trackMat(
-          new THREE.MeshBasicMaterial({
-            color: '#e59a38',
-            transparent: true,
-            opacity: 0.72,
-          })
-        );
-        const parkedBodyGeo = this.trackGeo(new THREE.CylinderGeometry(0.32, 0.36, 3.6, 12));
-        parkedBodyGeo.rotateZ(Math.PI / 2);
-        const parkedWingGeo = this.trackGeo(new THREE.BoxGeometry(0.9, 0.06, 3.8));
-        const parkedJetMat = this.trackMat(
-          new THREE.MeshStandardMaterial({ color: '#cbd5e1', emissive: '#5e3c14', emissiveIntensity: 0.45, roughness: 0.35 })
-        );
+        const bayFloorMat = this.trackMat(new THREE.MeshBasicMaterial({ color: '#e59a38', transparent: true, opacity: 0.72 }));
 
         hangarAnchors.forEach((anchor, idx) => {
           const model = idx === 0 ? gltf.scene : gltf.scene.clone(true);
           anchor.group.add(model);
 
-          // Illuminate the TRUE HOLLOWED CAD open aircraft bay (x in [-3.9..+4.2], z centered -0.65)!
           const backGlow = new THREE.Mesh(backGlowGeo, bayGlowMat);
           backGlow.rotation.y = Math.PI / 2;
           backGlow.position.set(-3.82, 1.65, -0.65);
-
           const floorGlow = new THREE.Mesh(floorGlowGeo, bayFloorMat);
           floorGlow.position.set(0.2, 0.14, -0.65);
-
           const stripA = new THREE.Mesh(ceilStripGeo, warmWindowMat);
           stripA.position.set(0.2, 3.25, -1.9);
           const stripB = new THREE.Mesh(ceilStripGeo, warmWindowMat);
           stripB.position.set(0.2, 3.25, 0.6);
 
-          // Miniature parked regional jet inside Hangar 1 visible right through the open arched doorway!
-          if (idx === 0) {
-            const pFuse = new THREE.Mesh(parkedBodyGeo, parkedJetMat);
-            pFuse.position.set(0.6, 0.88, -0.65);
-            const pWing = new THREE.Mesh(parkedWingGeo, parkedJetMat);
-            pWing.position.set(0.3, 0.78, -0.65);
-            anchor.group.add(pFuse, pWing);
-          }
-
-          // 4 Warm Glowing Recessed Workshop Windows on SideAnnex (+Z facade facing Lobby camera!)
           for (const wx of [-2.65, -1.15, 0.35, 1.85]) {
             const wp = new THREE.Mesh(annexWinGeo, warmWindowMat);
             wp.position.set(wx, 1.35, 4.58);
             anchor.group.add(wp);
           }
-          // Warm glowing recessed crew doorway on +X side of SideAnnex
           const crewDoor = new THREE.Mesh(doorWinGeo, warmWindowMat);
           crewDoor.rotation.y = Math.PI / 2;
           crewDoor.position.set(3.06, 0.82, 3.94);
@@ -1809,208 +1908,18 @@ export class WorldEnvironment {
         });
       },
       undefined,
-      () => {
-        // Silently keep procedural hangars if GLB unavailable
-      }
+      () => {}
     );
 
-    // Miniature Airport Fuel Tanker Truck (x = -8.6, z = -7.5)
-    const tankerMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.34, metalness: 0.42 }));
-    const redMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.42, metalness: 0.2 }));
-    const tanker = new THREE.Group();
-    tanker.position.set(-8.6, 0.04, -7.8);
-    tanker.rotation.y = 0.22;
-    const cab = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.95, 0.88, 0.95)), redMat);
-    cab.position.set(0, 0.54, 1.15);
-    const tankCyl = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.5, 0.5, 2.1, 12)), tankerMat);
-    tankCyl.rotation.x = Math.PI / 2;
-    tankCyl.position.set(0, 0.65, -0.35);
-    const chassis = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.9, 0.24, 3.0)), darkMat);
-    chassis.position.set(0, 0.22, 0.15);
-    tanker.add(cab, tankCyl, chassis);
-    this.runwayGroup.add(tanker);
-
-    // Patrolling Yellow "FOLLOW ME" Airport Safety Van cruising steadily along left apron service road!
-    const vanMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#facc15', roughness: 0.32, metalness: 0.26 }));
-    const van = new THREE.Group();
-    van.position.set(-7.1, 0.04, -0.8);
-    const vanBody = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.88, 0.62, 1.75)), vanMat);
-    vanBody.position.y = 0.38;
-    const vanBeacon = this.makeLightSprite('#f59e0b', 0.85, 2.25);
-    vanBeacon.position.set(0, 0.86, 0.1);
-    this.followMeBeacon = vanBeacon;
-    const vanPool = this.makeWetReflectionQuad(1.8, 2.4, '#fbbf24', 0.36);
-    vanPool.position.set(0, -0.005, 0.25);
-    van.add(vanBody, vanBeacon, vanPool);
-    this.runwayGroup.add(van);
-    this.movingVehicles.push({
-      group: van,
-      x: -7.1,
-      zStart: 10.5,
-      zEnd: -37.5,
-      stopZ: -999,
-      cycleSec: 26.0,
-      phaseOffset: 0.18,
-      pingPong: true,
-    });
-
-    // Cute Rolling Baggage Tug Train (Yellow Tractor + 2 Linked Luggage Carts with colorful suitcases along Terminal Apron!)
-    const tugTrain = new THREE.Group();
-    tugTrain.position.set(10.1, 0.04, -20.0);
-    const tugBody = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.76, 0.48, 1.2)), vanMat);
-    tugBody.position.set(0, 0.3, 1.85);
-    const tugCab = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.68, 0.34, 0.65)), tankerMat);
-    tugCab.position.set(0, 0.66, 1.78);
-    const tugHL = this.makeWetReflectionQuad(1.0, 1.9, '#fef08a', 0.32);
-    tugHL.position.set(0, -0.005, 3.1);
-    tugTrain.add(tugBody, tugCab, tugHL);
-    const bagBlue = this.trackMat(new THREE.MeshStandardMaterial({ color: '#0284c7', roughness: 0.45 }));
-    const bagAmber = this.trackMat(new THREE.MeshStandardMaterial({ color: '#ea580c', roughness: 0.45 }));
-    for (let c = 0; c < 2; c++) {
-      const czCart = 0.2 - c * 1.65;
-      const bed = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.74, 0.16, 1.25)), tankerMat);
-      bed.position.set(0, 0.22, czCart);
-      const hitch = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.08, 0.08, 0.45)), darkMat);
-      hitch.position.set(0, 0.2, czCart + 0.82);
-      const bag1 = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.54, 0.26, 0.46)), c === 0 ? bagBlue : redMat);
-      bag1.position.set(-0.04, 0.42, czCart + 0.22);
-      const bag2 = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.5, 0.24, 0.42)), c === 0 ? bagAmber : bagBlue);
-      bag2.position.set(0.06, 0.4, czCart - 0.26);
-      tugTrain.add(bed, hitch, bag1, bag2);
-    }
-    this.runwayGroup.add(tugTrain);
-    this.movingVehicles.push({
-      group: tugTrain,
-      x: 10.1,
-      zStart: -37.0,
-      zEnd: -6.5,
-      stopZ: -999,
-      cycleSec: 24.0,
-      phaseOffset: 0.52,
-      pingPong: true,
-    });
-
-    // 2 High-Vis Neon-Yellow Vest Aircraft Marshallers waving Twin Glowing Orange-Red Marshalling Wands!
-    const vestMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#bef264',
-        emissive: '#84cc16',
-        emissiveIntensity: 0.65,
-        roughness: 0.5,
-      })
-    );
-    const pantsMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.8 }));
-    const skinMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#e2b596', roughness: 0.7 }));
-    const wandMat = this.trackMat(new THREE.MeshBasicMaterial({ color: '#ff5722', toneMapped: false }));
-    const buildMarshaller = (mx: number, mz: number, rotY: number, phase: number) => {
-      const m = new THREE.Group();
-      m.position.set(mx, 0.02, mz);
-      m.rotation.y = rotY;
-      const legs = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.26, 0.44, 0.16)), pantsMat);
-      legs.position.y = 0.22;
-      const torso = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.32, 0.44, 0.2)), vestMat);
-      torso.position.y = 0.64;
-      const head = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.13, 8, 8)), skinMat);
-      head.position.y = 0.98;
-
-      const makeWandArm = (side: -1 | 1): THREE.Group => {
-        const pivot = new THREE.Group();
-        pivot.position.set(side * 0.2, 0.82, 0);
-        const arm = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.1, 0.36, 0.1)), vestMat);
-        arm.position.y = -0.16;
-        const wand = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.032, 0.032, 0.42, 6)), wandMat);
-        wand.position.y = -0.5;
-        pivot.add(arm, wand);
-        return pivot;
-      };
-      const leftArm = makeWandArm(-1);
-      const rightArm = makeWandArm(1);
-      m.add(legs, torso, head, leftArm, rightArm);
-      this.runwayGroup.add(m);
-      this.marshallers.push({ leftArm, rightArm, phase });
-    };
-    // Marshaller 1 outside Hangar 1 guiding parked regional jet; Marshaller 2 at Terminal Gate 1!
-    buildMarshaller(-9.5, -17.1, Math.PI / 2, 0.0);
-    buildMarshaller(10.5, -11.5, -Math.PI / 2, 1.7);
-
-    // 6 Miniature Walking Ground Crew & Terminal Passengers (stride bob + turnaround facing flips!)
-    const coatColors = ['#bef264', '#bef264', '#bef264', '#38bdf8', '#f472b6', '#e2e8f0'];
-    const walkerRoutes: Array<[number, number, number, number, number, number]> = [
-      // Ground crew on Cargo ramp, Fuel farm & Hangar apron
-      [-10.4, 9.8, -10.4, 4.6, 0.22, 0.0],
-      [-10.8, -0.5, -10.8, -5.8, 0.19, 0.4],
-      [-9.2, -28.0, -9.2, -34.2, 0.2, 0.7],
-      // Passengers walking along Terminal curbside walkway & across white Zebra Crosswalk!
-      [21.6, -5.0, 21.6, -15.0, 0.24, 0.15],
-      [21.8, -7.5, 25.0, -7.5, 0.28, 0.55], // crossing zebra crosswalk!
-      [21.6, -24.0, 21.6, -34.5, 0.21, 0.82],
-    ];
-    const wLegGeo = this.trackGeo(new THREE.BoxGeometry(0.22, 0.38, 0.14));
-    const wTorsoGeo = this.trackGeo(new THREE.BoxGeometry(0.28, 0.4, 0.18));
-    const wHeadGeo = this.trackGeo(new THREE.SphereGeometry(0.115, 7, 7));
-    for (let i = 0; i < walkerRoutes.length; i++) {
-      const [x0, z0, x1, z1, spd, ph] = walkerRoutes[i];
-      const isCrew = i < 3;
-      const wMat = isCrew
-        ? vestMat
-        : this.trackMat(
-            new THREE.MeshStandardMaterial({
-              color: coatColors[i],
-              emissive: coatColors[i],
-              emissiveIntensity: 0.25,
-              roughness: 0.65,
-            })
-          );
-      const wg = new THREE.Group();
-      wg.position.set(x0, 0.02, z0);
-      const l = new THREE.Mesh(wLegGeo, pantsMat);
-      l.position.y = 0.19;
-      const t = new THREE.Mesh(wTorsoGeo, wMat);
-      t.position.y = 0.56;
-      const h = new THREE.Mesh(wHeadGeo, skinMat);
-      h.position.y = 0.86;
-      wg.add(l, t, h);
-      this.runwayGroup.add(wg);
-      this.walkers.push({ group: wg, x0, z0, x1, z1, speed: spd, phase: ph });
-    }
-
-    // Illuminated Wind-Animated Orange-and-White Windsock near left threshold!
-    const sockMast = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.045, 0.06, 2.8, 8)), tankerMat);
-    sockMast.position.set(-9.4, 1.4, 7.6);
-    this.runwayGroup.add(sockMast);
-
-    const sockPivot = new THREE.Group();
-    sockPivot.position.set(-9.4, 2.75, 7.6);
-    const sockMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#f97316',
-        emissive: '#fb923c',
-        emissiveIntensity: 0.52,
-        roughness: 0.72,
-      })
-    );
-    const sockCone = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.24, 1.45, 10, 1, true)), sockMat);
-    sockCone.rotation.z = -Math.PI / 2;
-    sockCone.position.x = 0.75;
-    sockPivot.add(sockCone);
-    this.windsockPivot = sockPivot;
-    this.runwayGroup.add(sockPivot);
-
-    // Miniature Illuminated Aviation Fuel Farm (3 white pressurized Jet-A1 tanks on steel cradles + safety berm, balances left apron!)
+    // Aviation Fuel Farm (`x = -19.5, z = +10.0`) — 3 Pressurized Jet-A1 Tanks on Steel Cradles + Berm!
     const fuelFarm = new THREE.Group();
-    fuelFarm.position.set(-14.6, 0, -2.5);
+    fuelFarm.position.set(-19.5, 0, 10.0);
     const berm = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(6.8, 0.28, 7.6)), darkMat);
     berm.position.y = 0.14;
     const tankGeo = this.trackGeo(new THREE.CylinderGeometry(0.72, 0.72, 4.6, 14));
     tankGeo.rotateZ(Math.PI / 2);
     const fuelTankMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#dce5f0',
-        emissive: '#1d2636',
-        emissiveIntensity: 0.28,
-        roughness: 0.36,
-        metalness: 0.34,
-      })
+      new THREE.MeshStandardMaterial({ color: '#dce5f0', emissive: '#1d2636', emissiveIntensity: 0.28, roughness: 0.36, metalness: 0.34 })
     );
     for (const tz of [-2.1, 0, 2.1]) {
       const t = new THREE.Mesh(tankGeo, fuelTankMat);
@@ -2022,65 +1931,60 @@ export class WorldEnvironment {
     const fuelLamp = this.makeLightSprite('#fbbf24', 1.25, 2.1);
     fuelLamp.position.set(3.2, 2.45, 0);
     fuelFarm.add(berm, fuelLamp);
-    this.runwayGroup.add(fuelFarm);
+    this.modernLeftIndustrialGroup.add(fuelFarm);
     const fuelPool = this.makeWetReflectionQuad(4.8, 6.8, '#ffbe66', 0.38);
-    fuelPool.position.set(-10.8, 0.034, -2.5);
-    this.runwayGroup.add(fuelPool);
+    fuelPool.position.set(-15.2, 0.034, 10.0);
+    this.modernLeftIndustrialGroup.add(fuelPool);
 
-    // Miniature Illuminated Cargo / Ground-Ops Dispatch Shed (x = -14.6, z = +7.8) + parked baggage carts!
+    // Illuminated Cargo / Ground-Ops Dispatch Shed (`x = -19.5, z = +21.0`)
     const cargo = new THREE.Group();
-    cargo.position.set(-14.6, 0, 7.8);
-    const cargoBody = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(6.2, 2.15, 7.2)), wallMat);
-    cargoBody.position.y = 1.08;
-    const cargoRoof = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(6.6, 0.22, 7.6)), archRoofMat);
-    cargoRoof.position.y = 2.24;
-    const cargoBay = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(4.4, 1.55)), bayGlowMat);
+    cargo.position.set(-19.5, 0, 21.0);
+    const cargoBody = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(6.4, 2.2, 7.4)), wallMat);
+    cargoBody.position.y = 1.1;
+    const cargoRoof = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(6.8, 0.24, 7.8)), archRoofMat);
+    cargoRoof.position.y = 2.28;
+    const cargoBay = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(4.6, 1.6)), bayGlowMat);
     cargoBay.rotation.y = Math.PI / 2;
-    cargoBay.position.set(3.14, 0.88, 0);
-    const cargoTrim = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.16, 0.24, 4.8)), hazardMat);
-    cargoTrim.position.set(3.15, 1.78, 0);
-    const cargoAc = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.1, 0.48, 1.35)), fuelTankMat);
-    cargoAc.position.set(-0.6, 2.55, 1.2);
-    // Tiny parked baggage carts beside cargo dock
-    const cartA = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.75, 0.55, 1.25)), vanMat);
-    cartA.position.set(4.5, 0.32, -1.6);
-    const cartB = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.75, 0.55, 1.25)), tankerMat);
-    cartB.position.set(4.5, 0.32, 0.2);
-    cargo.add(cargoBody, cargoRoof, cargoBay, cargoTrim, cargoAc, cartA, cartB);
-    this.runwayGroup.add(cargo);
+    cargoBay.position.set(3.24, 0.88, 0);
+    const cargoTrim = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.16, 0.24, 5.0)), hazardMat);
+    cargoTrim.position.set(3.25, 1.82, 0);
+    cargo.add(cargoBody, cargoRoof, cargoBay, cargoTrim);
+    this.modernLeftIndustrialGroup.add(cargo);
     const cargoPool = this.makeWetReflectionQuad(5.2, 6.4, '#ffbb5c', 0.42);
-    cargoPool.position.set(-9.4, 0.034, 7.8);
-    this.runwayGroup.add(cargoPool);
+    cargoPool.position.set(-14.2, 0.034, 21.0);
+    this.modernLeftIndustrialGroup.add(cargoPool);
+
+    this.runwayGroup.add(this.modernLeftIndustrialGroup);
   }
 
   private buildFloodlightMastsAndStreetlamps(): void {
-    // 9 Iconic Warm-Amber Volumetric Floodlight Masts & Curbside Streetlamps — batched via InstancedMesh for blazing FPS!
+    // 9 Iconic Warm-Amber Volumetric Floodlight Masts & Curbside Streetlamps — batched via InstancedMesh, ZERO PointLights!
     const poleMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.42, metalness: 0.68 }));
     const stripeMat = this.trackMat(
       new THREE.MeshStandardMaterial({ map: this.textures.hazardPoleStripeMap, roughness: 0.48, metalness: 0.16 })
     );
     const lampHeadMat = this.trackMat(new THREE.MeshBasicMaterial({ color: '#fffbeb', toneMapped: false }));
 
-    const highConeMat = this.createVolumetricConeMaterial('#ffbe66', 0.36);
-    const streetConeMat = this.createVolumetricConeMaterial('#ffc470', 0.4);
+    const highConeMat = this.createVolumetricConeMaterial('#ffbe66', 0.38);
+    const streetConeMat = this.createVolumetricConeMaterial('#ffc470', 0.42);
     this.highConeMat = highConeMat;
     this.streetConeMat = streetConeMat;
-    const highConeGeo = this.trackGeo(new THREE.CylinderGeometry(0.22, 3.6, 6.6, 16, 1, true));
-    const streetConeGeo = this.trackGeo(new THREE.CylinderGeometry(0.16, 2.5, 4.6, 14, 1, true));
+    const highConeGeo = this.trackGeo(new THREE.CylinderGeometry(0.22, 3.8, 6.8, 16, 1, true));
+    const streetConeGeo = this.trackGeo(new THREE.CylinderGeometry(0.16, 2.6, 4.8, 14, 1, true));
 
     const lamps: Array<{ x: number; z: number; armX: number; high: boolean }> = [
-      // Left Apron / Hangar / Fuel-Cargo High-Mast Floodlights
-      { x: -10.0, z: 5.5, armX: 0.7, high: false },
-      { x: -10.0, z: -10.0, armX: 0.7, high: true },
-      { x: -10.0, z: -24.5, armX: 0.7, high: true },
-      { x: -10.0, z: -38.5, armX: 0.7, high: true },
+      // Left Hangar / Fuel / Cargo High-Mast Floodlights
+      { x: -14.2, z: 18.0, armX: 0.75, high: false },
+      { x: -14.2, z: 4.0, armX: 0.75, high: true },
+      { x: -14.2, z: -12.0, armX: 0.75, high: true },
+      { x: -14.2, z: -27.5, armX: 0.75, high: true },
       // Right Terminal Apron High-Mast Floodlights
-      { x: 11.4, z: -8.5, armX: -0.7, high: true },
-      { x: 11.4, z: -36.5, armX: -0.7, high: true },
-      // Curbside Drop-Off Streetlamps (directly mirroring ref-c5a4c211!)
-      { x: 24.8, z: -5.5, armX: -0.9, high: false },
-      { x: 24.8, z: -21.0, armX: -0.9, high: false },
-      { x: 24.8, z: -35.0, armX: -0.9, high: false },
+      { x: 16.5, z: 8.5, armX: -0.75, high: true },
+      { x: 16.5, z: -23.0, armX: -0.75, high: true },
+      // Curbside Drop-Off Streetlamps (`x = +32.5` cleanly outside outer taxi drop-off lane `x = +30.8`!)
+      { x: 32.5, z: 6.5, armX: -0.95, high: false },
+      { x: 32.5, z: -7.5, armX: -0.95, high: false },
+      { x: 32.5, z: -21.5, armX: -0.95, high: false },
     ];
 
     const n = lamps.length;
@@ -2106,10 +2010,10 @@ export class WorldEnvironment {
     const dummy = new THREE.Object3D();
     for (let i = 0; i < n; i++) {
       const lp = lamps[i];
-      const h = lp.high ? 6.6 : 4.6;
+      const h = lp.high ? 6.8 : 4.8;
 
       dummy.position.set(lp.x, 0.68, lp.z);
-      dummy.scale.set(1, 1, 1);
+      dummy.scale.setScalar(1);
       dummy.rotation.set(0, 0, 0);
       dummy.updateMatrix();
       baseInst.setMatrixAt(i, dummy.matrix);
@@ -2125,16 +2029,16 @@ export class WorldEnvironment {
       armInst.setMatrixAt(i, dummy.matrix);
 
       dummy.position.set(lp.x + lp.armX, h - 0.16, lp.z);
-      dummy.scale.set(1, 1, 1);
+      dummy.scale.setScalar(1);
       dummy.updateMatrix();
       headInst.setMatrixAt(i, dummy.matrix);
 
       dummy.position.set(lp.x + lp.armX, 0.036, lp.z + 0.15);
-      dummy.scale.set(lp.high ? 5.8 : 4.2, 1, lp.high ? 6.8 : 4.8);
+      dummy.scale.set(lp.high ? 6.0 : 4.4, 1, lp.high ? 7.0 : 5.0);
       dummy.updateMatrix();
       poolInst.setMatrixAt(i, dummy.matrix);
 
-      const glow = this.makeLightSprite('#ffd58a', lp.high ? 2.3 : 1.85, 2.15);
+      const glow = this.makeLightSprite('#ffd58a', lp.high ? 2.4 : 1.9, 2.15);
       glow.position.set(lp.x + lp.armX, h - 0.18, lp.z);
       const cone = new THREE.Mesh(lp.high ? highConeGeo : streetConeGeo, lp.high ? highConeMat : streetConeMat);
       cone.position.set(lp.x + lp.armX, h * 0.5 - 0.1, lp.z);
@@ -2148,44 +2052,16 @@ export class WorldEnvironment {
     this.runwayGroup.add(baseInst, poleInst, armInst, headInst, poolInst);
   }
 
-  private buildPerimeterHedgesAndGuardrails(): void {
-    // Neat Manicured Miniature Perimeter Hedges & Batched White Metal Guardrails framing the Walnut Plinth (signature ref-c5a4c211!)
-    const bushGeo = this.trackGeo(new THREE.SphereGeometry(0.74, 10, 8));
-    const bushPositions: Array<[number, number, number]> = [];
-
-    for (let x = -22.8; x <= -6.2; x += 1.38) bushPositions.push([x, 0.44, 16.6]);
-    for (let x = 6.2; x <= 25.8; x += 1.38) bushPositions.push([x, 0.44, 16.6]);
-    for (let z = 14.8; z >= -47.5; z -= 1.48) bushPositions.push([26.2, 0.44, z]);
-    for (let z = 14.8; z >= -47.5; z -= 1.6) bushPositions.push([-23.2, 0.44, z]);
-
-    const hedgeInst = new THREE.InstancedMesh(bushGeo, this.hedgeMat, bushPositions.length);
-    const dummy = new THREE.Object3D();
-    for (let i = 0; i < bushPositions.length; i++) {
-      const [bx, by, bz] = bushPositions[i];
-      const v = 0.88 + ((i * 37) % 10) * 0.028;
-      dummy.position.set(bx, by, bz);
-      dummy.scale.set(1.08 * v, 0.78 * v, 1.08 * v);
-      dummy.updateMatrix();
-      hedgeInst.setMatrixAt(i, dummy.matrix);
-    }
-    hedgeInst.instanceMatrix.needsUpdate = true;
-    this.hedgeInst = hedgeInst;
-    this.runwayGroup.add(hedgeInst);
-
-    // Batch ALL perimeter white-grey metal guardrail bars & posts into ONE InstancedMesh (1 draw call instead of ~75!)
-    const railMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#cbd5e1',
-        roughness: 0.36,
-        metalness: 0.46,
-      })
-    );
+  private buildPerimeterGuardrailsAndWindsock(): void {
+    // Low realistic brushed-steel airfield perimeter safety guardrails (1 InstancedMesh!)
+    const railMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.36, metalness: 0.48 }));
     const segments: Array<[number, number, number, number]> = [
-      [21.4, -4.5, 21.4, -39.0],
-      [25.2, 15.2, 25.2, -46.0],
-      [7.0, 15.4, 24.8, 15.4],
-      [-21.8, 15.4, -7.0, 15.4],
+      [28.5, 10.5, 28.5, -24.5],
+      [33.2, 28.0, 33.2, -36.0],
+      [8.5, 31.2, 32.4, 31.2],
+      [-28.0, 31.2, -8.5, 31.2],
     ];
+    const dummy = new THREE.Object3D();
     const matrices: THREE.Matrix4[] = [];
     for (const [x1, z1, x2, z2] of segments) {
       const dx = x2 - x1;
@@ -2206,7 +2082,7 @@ export class WorldEnvironment {
       dummy.updateMatrix();
       matrices.push(dummy.matrix.clone());
 
-      const postCount = Math.max(2, Math.floor(len / 2.6) + 1);
+      const postCount = Math.max(2, Math.floor(len / 3.2) + 1);
       for (let p = 0; p < postCount; p++) {
         const t = p / (postCount - 1);
         dummy.position.set(x1 + dx * t, 0.38, z1 + dz * t);
@@ -2217,37 +2093,39 @@ export class WorldEnvironment {
       }
     }
     const railInst = new THREE.InstancedMesh(this.trackGeo(new THREE.BoxGeometry(1, 1, 1)), railMat, matrices.length);
-    for (let i = 0; i < matrices.length; i++) {
-      railInst.setMatrixAt(i, matrices[i]);
-    }
+    for (let i = 0; i < matrices.length; i++) railInst.setMatrixAt(i, matrices[i]);
     railInst.instanceMatrix.needsUpdate = true;
     this.runwayGroup.add(railInst);
+
+    // Illuminated Wind-Animated Orange-and-White Windsock beside Primary Threshold (`x = -8.6, z = +23.0`)!
+    const mastMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.34, metalness: 0.44 }));
+    const sockMast = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.05, 0.07, 3.0, 8)), mastMat);
+    sockMast.position.set(-8.6, 1.5, 23.0);
+    this.runwayGroup.add(sockMast);
+
+    const sockPivot = new THREE.Group();
+    sockPivot.position.set(-8.6, 2.92, 23.0);
+    const sockMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: '#f97316', emissive: '#fb923c', emissiveIntensity: 0.56, roughness: 0.72 })
+    );
+    const sockCone = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.26, 1.55, 10, 1, true)), sockMat);
+    sockCone.rotation.z = -Math.PI / 2;
+    sockCone.position.x = 0.78;
+    sockPivot.add(sockCone);
+    this.windsockPivot = sockPivot;
+    this.runwayGroup.add(sockPivot);
   }
 
   private buildWetPuddleRipples(): void {
-    // Batch ALL 18 animated raindrop puddle ripples into ONE InstancedMesh (1 draw call + 1 material!)
     const geo = this.trackGeo(new THREE.PlaneGeometry(1, 1));
     geo.rotateX(-Math.PI / 2);
 
     const spots: Array<[number, number]> = [
-      [-2.2, 7.2],
-      [2.4, 3.8],
-      [-1.8, -5.5],
-      [3.8, -11.0],
-      [9.4, -14.0],
-      [10.8, -22.0],
-      [9.6, -29.5],
-      [23.2, -9.0],
-      [23.4, -19.5],
-      [23.0, -31.0],
-      [-7.2, -14.0],
-      [-8.5, -26.5],
-      [-6.8, -33.0],
-      [1.6, -24.0],
-      [-2.0, -35.0],
-      [6.5, -2.5],
-      [12.5, 6.2],
-      [-10.4, 3.5],
+      [-2.4, 21.0], [2.4, 15.5], [-2.0, 6.0], [4.2, -1.5],
+      [11.8, 3.5], [13.5, -5.0], [12.4, -14.0], [29.2, 5.0],
+      [29.4, -7.5], [29.0, -18.5], [-9.2, -3.0], [-11.5, -14.5],
+      [-9.8, -24.0], [1.8, -13.0], [-2.2, -24.0], [8.8, 12.0],
+      [15.5, 19.0], [-12.5, 14.0],
     ];
 
     const mat = this.trackMat(
@@ -2255,7 +2133,7 @@ export class WorldEnvironment {
         map: this.textures.rippleRingMap,
         color: '#ffffff',
         transparent: true,
-        opacity: 0.75,
+        opacity: 0.76,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
@@ -2268,7 +2146,7 @@ export class WorldEnvironment {
         z: rz,
         phase: (i * 0.37) % 1.0,
         speed: 0.72 + (i % 4) * 0.14,
-        maxScale: 0.9 + (i % 3) * 0.35,
+        maxScale: 0.92 + (i % 3) * 0.36,
       });
       this.scratchDummy.position.set(rx, 0.042, rz);
       this.scratchDummy.scale.set(0.3, 1, 0.3);
@@ -2282,798 +2160,31 @@ export class WorldEnvironment {
     this.runwayGroup.add(inst);
   }
 
-  private buildPerAirportFlavorProps(): void {
-    const dummy = new THREE.Object3D();
-    const waterMat = this.trackMat(
-      new THREE.MeshPhysicalMaterial({
-        color: '#082747',
-        emissive: '#0c355c',
-        emissiveIntensity: 0.44,
-        roughness: 0.06,
-        metalness: 0.54,
-        clearcoat: 1.0,
-      })
-    );
-    const snowMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#eef6ff',
-        emissive: '#3b5678',
-        emissiveIntensity: 0.44,
-        roughness: 0.72,
-        metalness: 0.05,
-      })
-    );
-    const pineMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#174236',
-        emissive: '#09201a',
-        emissiveIntensity: 0.36,
-        roughness: 0.82,
-      })
-    );
-    const londonRedMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#dc2626',
-        emissive: '#7f1d1d',
-        emissiveIntensity: 0.48,
-        roughness: 0.28,
-        metalness: 0.22,
-      })
-    );
-    const warmWindowMat = this.trackMat(new THREE.MeshBasicMaterial({ color: '#fde68a', toneMapped: false }));
-    const steelMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.42, metalness: 0.66 }));
-    const darkRoofMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#141a24', roughness: 0.88 }));
-
-    // =========================================================================
-    // 1. YUL (蒙特利尔 · 圣劳伦斯雪夜河谷): Winding St. Lawrence River, Truss Bridge, Gliding Barge & Snowy Montreal Riverfront!
-    // =========================================================================
-    // Wide St. Lawrence River curving along Left flank (x=-39) & Rear basin (z=-68) INSIDE the Grand Plinth!
-    const stLawLeft = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(16.0, 122.0)), waterMat);
-    stLawLeft.rotation.x = -Math.PI / 2;
-    stLawLeft.position.set(-37.0, -0.14, -41.0);
-    const stLawRear = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(98.0, 16.0)), waterMat);
-    stLawRear.rotation.x = -Math.PI / 2;
-    stLawRear.position.set(4.0, -0.14, -64.0);
-    this.yulGroup.add(stLawLeft, stLawRear);
-
-    // Illuminated Jacques-Cartier-Style Steel Truss Bridge arching cleanly over St. Lawrence River (x=-48..-25, z=-20)
-    const bridgeDeck = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(24.0, 0.36, 2.6)), steelMat);
-    bridgeDeck.position.set(-36.5, 2.2, -20.0);
-    const bridgeArch = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(9.0, 0.24, 6, 20, Math.PI)), steelMat);
-    bridgeArch.scale.set(1.0, 0.42, 1.0);
-    bridgeArch.position.set(-36.5, 2.2, -20.0);
-    const bridgePierA = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.9, 2.5, 2.8)), steelMat);
-    bridgePierA.position.set(-44.5, 1.0, -20.0);
-    const bridgePierB = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.9, 2.5, 2.8)), steelMat);
-    bridgePierB.position.set(-28.5, 1.0, -20.0);
-    this.yulGroup.add(bridgeDeck, bridgeArch, bridgePierA, bridgePierB);
-    for (const bx of [-44, -39, -34, -29]) {
-      const bl = this.makeLightSprite('#fbbf24', 1.1, 2.1);
-      bl.position.set(bx, 2.75, -20.0);
-      this.yulGroup.add(bl);
-    }
-
-    // Tiny Illuminated Cargo Barge gliding smoothly down the icy St. Lawrence channel!
-    const barge = new THREE.Group();
-    barge.position.set(-37.0, -0.02, -40.0);
-    const bargeHull = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.2, 0.52, 6.2)), darkRoofMat);
-    bargeHull.position.y = 0.26;
-    const bargeDeck = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.75, 0.44, 4.2)), londonRedMat);
-    bargeDeck.position.set(0, 0.64, 0.4);
-    const bargeWheel = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.4, 0.85, 1.3)), warmWindowMat);
-    bargeWheel.position.set(0, 0.92, -2.1);
-    const bargeLight = this.makeLightSprite('#fde68a', 1.25, 2.1);
-    bargeLight.position.set(0, 1.65, -2.1);
-    barge.add(bargeHull, bargeDeck, bargeWheel, bargeLight);
-    this.stLawrenceBarge = barge;
-    this.yulGroup.add(barge);
-
-    // Warm-Lit Miniature Montréal Riverfront Skyline & Snowy Wooded Banks tucked cleanly inside far rear (-Z) edge!
-    const mtlFacadeMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#8899b0',
-        map: this.textures.skylineFacadeMap,
-        emissive: '#ffd89a',
-        emissiveMap: this.textures.skylineFacadeMap,
-        emissiveIntensity: 0.72,
-        roughness: 0.46,
-      })
-    );
-    const mtlMats = [mtlFacadeMat, mtlFacadeMat, snowMat, darkRoofMat, mtlFacadeMat, mtlFacadeMat];
-    const mtlSpecs: Array<[number, number, number, number, number]> = [
-      [-18, -86, 4.2, 8.5, 3.8],
-      [-11, -88, 5.0, 12.2, 4.4],
-      [-3, -90, 4.5, 15.0, 4.2],
-      [5, -88, 5.2, 11.4, 4.4],
-      [14, -86, 4.4, 9.2, 3.8],
-      [22, -89, 5.0, 13.0, 4.2],
-      [31, -86, 4.6, 8.6, 4.0],
-      [40, -84, 5.0, 7.2, 4.2],
-    ];
-    const mtlInst = new THREE.InstancedMesh(this.trackGeo(new THREE.BoxGeometry(1, 1, 1)), mtlMats, mtlSpecs.length);
-    for (let i = 0; i < mtlSpecs.length; i++) {
-      const [mx, mz, mw, mh, md] = mtlSpecs[i];
-      dummy.position.set(mx, mh * 0.5 - 0.15, mz);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(mw, mh, md);
-      dummy.updateMatrix();
-      mtlInst.setMatrixAt(i, dummy.matrix);
-    }
-    mtlInst.instanceMatrix.needsUpdate = true;
-
-    // Snowy Canadian Pines & Crisp White Snow Verges/Roofs
-    const yulPines: Array<[number, number, number]> = [];
-    for (let z = 12; z >= -94; z -= 8.5) {
-      yulPines.push([-48.5, z, 1.3], [48.5, z, 1.25], [34.5, z, 1.1]);
-    }
-    const yulPineBody = new THREE.InstancedMesh(this.trackGeo(new THREE.ConeGeometry(1.3, 4.2, 7)), pineMat, yulPines.length);
-    const yulPineCap = new THREE.InstancedMesh(this.trackGeo(new THREE.ConeGeometry(0.95, 2.0, 7)), snowMat, yulPines.length);
-    for (let i = 0; i < yulPines.length; i++) {
-      const [px, pz, sc] = yulPines[i];
-      dummy.position.set(px, 2.0 * sc - 0.16, pz);
-      dummy.rotation.set(0, i * 0.8, 0);
-      dummy.scale.set(sc, sc, sc);
-      dummy.updateMatrix();
-      yulPineBody.setMatrixAt(i, dummy.matrix);
-      dummy.position.set(px, 3.15 * sc - 0.16, pz);
-      dummy.updateMatrix();
-      yulPineCap.setMatrixAt(i, dummy.matrix);
-    }
-    yulPineBody.instanceMatrix.needsUpdate = true;
-    yulPineCap.instanceMatrix.needsUpdate = true;
-
-    const snowVerges: Array<[number, number, number, number, number]> = [
-      [-4.8, 0.028, -18.0, 2.8, 52.0],
-      [4.5, 0.028, -18.0, 1.4, 48.0],
-      [17.4, 3.64, -22.5, 7.6, 29.8],
-      [-14.6, 2.38, 7.8, 6.2, 7.1],
-      [1.5, -0.15, -88.0, 102.0, 26.0], // snowy rear north shore!
-    ];
-    for (const [sx, sy, sz, sw, sl] of snowVerges) {
-      const patch = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(sw, sl)), snowMat);
-      patch.rotation.x = -Math.PI / 2;
-      patch.position.set(sx, sy, sz);
-      this.yulGroup.add(patch);
-    }
-    this.yulGroup.add(mtlInst, yulPineBody, yulPineCap);
-    this.runwayGroup.add(this.yulGroup);
-
-    // =========================================================================
-    // 2. LHR (伦敦希思罗 · 泰晤士雾雨伦敦天际线): Winding River Thames + Glowing Big Ben + Rotating London Eye + Red Double-Deckers!
-    // =========================================================================
-    const thames = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(106.0, 15.0)), waterMat);
-    thames.rotation.x = -Math.PI / 2;
-    thames.position.set(1.5, -0.14, -64.0);
-    this.lhrGroup.add(thames);
-
-    // Warm-Lit Clocktower (Big Ben / Elizabeth Tower silhouette) seated cleanly on north bank inside walnut box!
-    const stoneMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: '#9c8b75', emissive: '#382a1a', emissiveIntensity: 0.42, roughness: 0.72 })
-    );
-    const bigBen = new THREE.Group();
-    bigBen.position.set(-14.0, -0.15, -82.0);
-    const bbShaft = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.6, 11.2, 2.6)), stoneMat);
-    bbShaft.position.y = 5.6;
-    const bbClockBox = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.9, 2.4, 2.9)), stoneMat);
-    bbClockBox.position.y = 11.8;
-    const bbFace = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.98, 1.65, 1.65)), warmWindowMat);
-    bbFace.position.y = 11.8;
-    const bbFaceZ = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.65, 1.65, 2.98)), warmWindowMat);
-    bbFaceZ.position.y = 11.8;
-    const bbSpire = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(1.9, 5.2, 4)), darkRoofMat);
-    bbSpire.rotation.y = Math.PI / 4;
-    bbSpire.position.y = 15.5;
-    const bbLantern = this.makeLightSprite('#fde68a', 2.2, 2.2);
-    bbLantern.position.y = 13.6;
-    bigBen.add(bbShaft, bbClockBox, bbFace, bbFaceZ, bbSpire, bbLantern);
-    this.lhrGroup.add(bigBen);
-
-    // Iconic Illuminated Rotating London Eye Ferris Wheel Ring on Thames riverbank!
-    const eyeGroup = new THREE.Group();
-    eyeGroup.position.set(16.0, -0.15, -75.0);
-    const eyeStandL = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.22, 0.3, 8.8, 8)), steelMat);
-    eyeStandL.position.set(-2.2, 4.1, 0);
-    eyeStandL.rotation.z = -0.28;
-    const eyeStandR = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.22, 0.3, 8.8, 8)), steelMat);
-    eyeStandR.position.set(2.2, 4.1, 0);
-    eyeStandR.rotation.z = 0.28;
-    const eyeWheel = new THREE.Group();
-    eyeWheel.position.set(0, 7.6, 0);
-    const eyeRimMat = this.trackMat(new THREE.MeshBasicMaterial({ color: '#38bdf8', toneMapped: false }));
-    const eyeRing = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(6.4, 0.18, 8, 32)), eyeRimMat);
-    const eyeInner = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(5.6, 0.09, 6, 24)), warmWindowMat);
-    eyeWheel.add(eyeRing, eyeInner);
-    for (let s = 0; s < 8; s++) {
-      const spoke = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(12.6, 0.08, 0.08)), steelMat);
-      spoke.rotation.z = (s / 8) * Math.PI;
-      eyeWheel.add(spoke);
-    }
-    this.londonEyeWheel = eyeWheel;
-    eyeGroup.add(eyeStandL, eyeStandR, eyeWheel);
-    const eyeRefl = this.makeWetReflectionQuad(12.0, 12.0, '#38bdf8', 0.36);
-    eyeRefl.position.set(16.0, -0.12, -64.0);
-    this.lhrGroup.add(eyeGroup, eyeRefl);
-
-    // Rainy London Skyline Office Cluster & Rolling English Park Hedges (matte dark roofs!)
-    const lhrMats = [mtlFacadeMat, mtlFacadeMat, darkRoofMat, darkRoofMat, mtlFacadeMat, mtlFacadeMat];
-    const lhrTowers: Array<[number, number, number, number, number]> = [
-      [-34, -84, 4.8, 10.5, 4.2],
-      [-24, -88, 5.2, 13.5, 4.5],
-      [-2, -88, 5.4, 14.0, 4.4],
-      [6, -90, 4.6, 11.2, 4.2],
-      [30, -86, 5.0, 12.6, 4.4],
-      [40, -84, 4.4, 9.8, 4.0],
-    ];
-    const lhrInst = new THREE.InstancedMesh(this.trackGeo(new THREE.BoxGeometry(1, 1, 1)), lhrMats, lhrTowers.length);
-    for (let i = 0; i < lhrTowers.length; i++) {
-      const [lx, lz, lw, lh, ld] = lhrTowers[i];
-      dummy.position.set(lx, lh * 0.5 - 0.15, lz);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(lw, lh, ld);
-      dummy.updateMatrix();
-      lhrInst.setMatrixAt(i, dummy.matrix);
-    }
-    lhrInst.instanceMatrix.needsUpdate = true;
-
-    // Classic Red British Phone Booth beside Terminal zebra crosswalk + parked London Double-Decker on front plaza
-    const booth = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.62, 1.45, 0.62)), londonRedMat);
-    booth.position.set(21.7, 0.76, -6.2);
-    const boothGlow = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.65, 0.85, 0.42)), warmWindowMat);
-    boothGlow.position.set(21.7, 0.88, -6.2);
-    const ddStand = new THREE.Group();
-    ddStand.position.set(17.5, 0.06, -3.2);
-    ddStand.rotation.y = Math.PI / 2;
-    const ddBody = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.22, 1.88, 3.65)), londonRedMat);
-    ddBody.position.y = 1.02;
-    const ddW1 = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.26, 0.42, 3.15)), warmWindowMat);
-    ddW1.position.y = 0.78;
-    const ddW2 = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.26, 0.44, 3.25)), warmWindowMat);
-    ddW2.position.y = 1.56;
-    ddStand.add(ddBody, ddW1, ddW2);
-    this.lhrGroup.add(lhrInst, booth, boothGlow, ddStand);
-    this.lhrGroup.visible = false;
-    this.runwayGroup.add(this.lhrGroup);
-
-    // =========================================================================
-    // 3. HND (东京羽田 · 富士山樱花东京湾): Snow-Capped Mt. Fuji INSIDE Plinth + Tokyo Bay Basin + Bay Bridge + Sakura Grove!
-    // =========================================================================
-    // Shimmering Tokyo Bay Water Basin completely surrounding reclaimed Haneda airport island inside the wooden box!
-    const tokyoBay = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(107.0, 125.0)), waterMat);
-    tokyoBay.rotation.x = -Math.PI / 2;
-    tokyoBay.position.set(1.5, -0.14, -41.0);
-    this.hndGroup.add(tokyoBay);
-
-    // Sculpted Snow-Capped MT. FUJI seated PHYSICALLY INSIDE the far rear-left corner of the Grand Walnut Plinth!
-    const fujiPts: THREE.Vector2[] = [];
-    for (let i = 0; i <= 18; i++) {
-      const t = i / 18;
-      const r = 3.2 + Math.pow(1 - t, 1.65) * 23.0;
-      fujiPts.push(new THREE.Vector2(r, t * 22.5));
-    }
-    const fujiDioramaMat = this.trackMat(
-      new THREE.ShaderMaterial({
-        uniforms: {
-          uBase: { value: new THREE.Color('#1d1740') },
-          uSnow: { value: new THREE.Color('#fbcfe8') },
-        },
-        vertexShader: `
-          varying float vY;
-          varying vec3 vPos;
-          void main() {
-            vY = position.y;
-            vPos = position;
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-          }
-        `,
-        fragmentShader: `
-          uniform vec3 uBase;
-          uniform vec3 uSnow;
-          varying float vY;
-          varying vec3 vPos;
-          void main() {
-            float ang = atan(vPos.z, vPos.x);
-            float ridge = 13.8 + sin(ang * 7.0) * 1.1 + cos(ang * 11.0) * 0.55;
-            float snow = smoothstep(ridge - 1.2, ridge + 1.4, vY);
-            vec3 col = mix(uBase, uSnow, snow);
-            gl_FragColor = vec4(col, 1.0);
-            #include <tonemapping_fragment>
-            #include <colorspace_fragment>
-          }
-        `,
-      })
-    );
-    const fujiDioramaMesh = new THREE.Mesh(this.trackGeo(new THREE.LatheGeometry(fujiPts, 36)), fujiDioramaMat);
-    fujiDioramaMesh.position.set(-24.0, -0.18, -77.5);
-    this.hndGroup.add(fujiDioramaMesh);
-
-    // Illuminated Tokyo Bay Rainbow Suspension Bridge + 2 Gliding Bridge Cars (x=+27..+54, z=-64)!
-    const bayBridgeDeck = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(28.0, 0.36, 2.6)), steelMat);
-    bayBridgeDeck.position.set(41.0, 2.4, -64.0);
-    const cyanBridgeMat = this.trackMat(new THREE.MeshBasicMaterial({ color: '#38bdf8', toneMapped: false }));
-    for (const tx of [33.0, 49.0]) {
-      const pL = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.45, 7.6, 0.45)), steelMat);
-      pL.position.set(tx, 3.6, -65.1);
-      const pR = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.45, 7.6, 0.45)), steelMat);
-      pR.position.set(tx, 3.6, -62.9);
-      const xBar = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.4, 0.4, 2.6)), cyanBridgeMat);
-      xBar.position.set(tx, 6.8, -64.0);
-      this.hndGroup.add(pL, pR, xBar);
-    }
-    const bridgeCable = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(8.2, 0.12, 6, 18, Math.PI)), cyanBridgeMat);
-    bridgeCable.rotation.z = Math.PI;
-    bridgeCable.scale.set(1.0, 0.46, 1.0);
-    bridgeCable.position.set(41.0, 6.8, -64.0);
-    this.hndGroup.add(bayBridgeDeck, bridgeCable);
-
-    for (let c = 0; c < 2; c++) {
-      const bc = new THREE.Group();
-      const bHead = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.95, 0.35, 0.55)), warmWindowMat);
-      bHead.position.y = 2.75;
-      bc.position.set(30 + c * 12, 0, c === 0 ? -64.5 : -63.5);
-      bc.add(bHead);
-      this.bridgeCars.push(bc);
-      this.hndGroup.add(bc);
-    }
-
-    // Miniature Illuminated Tokyo Waterfront Skyline + Red Tokyo Tower Accent Spire in Rear-Right Corner!
-    const tkySpire = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(1.6, 14.5, 4)), londonRedMat);
-    tkySpire.position.set(38.0, 7.1, -86.0);
-    const tkyBeacon = this.makeLightSprite('#f472b6', 2.2, 2.3);
-    tkyBeacon.position.set(38.0, 14.8, -86.0);
-    this.hndGroup.add(tkySpire, tkyBeacon);
-
-    // Twin Red-and-White Harbor Breakwater Lighthouses
-    const lhWhiteMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#f8fafc', emissive: '#334155', emissiveIntensity: 0.35, roughness: 0.42 }));
-    for (const lhx of [-26.5, 29.5]) {
-      const lhBase = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.45, 0.65, 3.4, 10)), lhWhiteMat);
-      lhBase.position.set(lhx, 1.55, -52.5);
-      const lhBand = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.52, 0.56, 0.85, 10)), londonRedMat);
-      lhBand.position.set(lhx, 1.85, -52.5);
-      const lhGlow = this.makeLightSprite(lhx < 0 ? '#ef4444' : '#34d399', 1.6, 2.4);
-      lhGlow.position.set(lhx, 3.55, -52.5);
-      this.hndGroup.add(lhBase, lhBand, lhGlow);
-    }
-
-    // Lush Grove of 20 Glowing PINK SAKURA CHERRY BLOSSOM TREES!
-    const sakuraSpots: Array<[number, number, number]> = [
-      [25.6, -2.5, 1.15], [25.6, -9.8, 1.25], [25.6, -17.5, 1.1], [25.6, -25.2, 1.2], [25.6, -33.5, 1.15], [25.6, -41.0, 1.05],
-      [18.8, 12.2, 1.3], [22.4, 13.8, 1.18], [14.2, 14.0, 1.12], [8.8, 13.6, 1.08],
-      [-9.2, 13.6, 1.18], [-14.5, 14.2, 1.25], [-19.8, 13.4, 1.15],
-      [-21.2, 3.5, 1.2], [-21.2, -6.5, 1.15], [-21.2, -23.5, 1.1], [-21.2, -37.5, 1.18],
-      [11.6, -42.5, 1.15], [-8.5, -42.5, 1.2], [18.5, -42.5, 1.12],
-    ];
-    const trunkMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#3b241c', roughness: 0.85 }));
-    const sakuraMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: '#f9a8d4', emissive: '#ec4899', emissiveIntensity: 0.72, roughness: 0.72 })
-    );
-    const trunkInst = new THREE.InstancedMesh(this.trackGeo(new THREE.CylinderGeometry(0.14, 0.22, 1.9, 6)), trunkMat, sakuraSpots.length);
-    const crownInst = new THREE.InstancedMesh(this.trackGeo(new THREE.DodecahedronGeometry(1.38, 1)), sakuraMat, sakuraSpots.length * 2);
-    for (let i = 0; i < sakuraSpots.length; i++) {
-      const [tx, tz, sc] = sakuraSpots[i];
-      dummy.position.set(tx, 0.95 * sc, tz);
-      dummy.rotation.set(0, i * 0.8, 0);
-      dummy.scale.set(sc, sc, sc);
-      dummy.updateMatrix();
-      trunkInst.setMatrixAt(i, dummy.matrix);
-      dummy.position.set(tx, 2.25 * sc, tz);
-      dummy.scale.set(1.18 * sc, 0.85 * sc, 1.18 * sc);
-      dummy.updateMatrix();
-      crownInst.setMatrixAt(i * 2, dummy.matrix);
-      dummy.position.set(tx + 0.55 * sc, 1.95 * sc, tz - 0.4 * sc);
-      dummy.scale.set(0.85 * sc, 0.72 * sc, 0.85 * sc);
-      dummy.updateMatrix();
-      crownInst.setMatrixAt(i * 2 + 1, dummy.matrix);
-    }
-    trunkInst.instanceMatrix.needsUpdate = true;
-    crownInst.instanceMatrix.needsUpdate = true;
-    const sakuraReflA = this.makeWetReflectionQuad(6.5, 36.0, '#f472b6', 0.34);
-    sakuraReflA.position.set(24.0, 0.036, -21.0);
-    const sakuraReflB = this.makeWetReflectionQuad(16.0, 4.5, '#f472b6', 0.3);
-    sakuraReflB.position.set(16.0, 0.036, 13.0);
-    this.hndGroup.add(trunkInst, crownInst, sakuraReflA, sakuraReflB);
-    this.hndGroup.visible = false;
-    this.runwayGroup.add(this.hndGroup);
-
-    // =========================================================================
-    // 4. OSL (奥斯陆 · 峡湾雪松暖木小镇): Shimmering Oslo Fjord Inlet + 82 Snow-Laden Pines + Warm Scandinavian Cabins!
-    // =========================================================================
-    const timberMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: '#c97c3b', emissive: '#753c10', emissiveIntensity: 0.6, roughness: 0.52 })
-    );
-    const fjordWater = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(58.0, 50.0)), waterMat);
-    fjordWater.rotation.x = -Math.PI / 2;
-    fjordWater.position.set(25.0, -0.14, -77.0);
-    this.oslGroup.add(fjordWater);
-
-    // Rolling Snow-Covered Nordic Hills framing left & rear-left of fjord
-    const hillGeo = this.trackGeo(new THREE.SphereGeometry(1, 12, 8));
-    const oslHills: Array<[number, number, number, number, number]> = [
-      [-38, -28, 14, 5.2, 18],
-      [-39, -68, 16, 7.8, 22],
-      [-16, -86, 18, 9.2, 16],
-      [40, -14, 13, 4.6, 16],
-      [40, -42, 14, 5.4, 16],
-    ];
-    for (const [hx, hz, sx, sy, sz] of oslHills) {
-      const hill = new THREE.Mesh(hillGeo, snowMat);
-      hill.position.set(hx, -0.2, hz);
-      hill.scale.set(sx, sy, sz);
-      this.oslGroup.add(hill);
-    }
-
-    // 82 Tall Snow-Dusted Conical Nordic Spruce/Pine Trees blanketing plinth & hills (2 InstancedMeshes!)
-    const pineSpots: Array<[number, number, number]> = [];
-    for (let x = -22.5; x <= -6.8; x += 2.8) pineSpots.push([x, 16.0, 1.08]);
-    for (let x = 6.8; x <= 25.4; x += 2.8) pineSpots.push([x, 16.0, 1.05]);
-    for (let z = 14.0; z >= -96.0; z -= 5.4) {
-      pineSpots.push([-32.0 - (Math.abs(z) % 14), z, 1.35 + (Math.abs(z) % 0.45)]);
-      pineSpots.push([-46.0, z, 1.5]);
-      if (z > -50) pineSpots.push([36.0 + (Math.abs(z) % 12), z, 1.3]);
-    }
-    for (let x = -42; x <= 2; x += 5.5) pineSpots.push([x, -88.0 - (Math.abs(x) % 8), 1.55]);
-
-    const pineBodyInst = new THREE.InstancedMesh(this.trackGeo(new THREE.ConeGeometry(1.25, 4.0, 7)), pineMat, pineSpots.length);
-    const pineCapInst = new THREE.InstancedMesh(this.trackGeo(new THREE.ConeGeometry(0.92, 1.9, 7)), snowMat, pineSpots.length);
-    for (let i = 0; i < pineSpots.length; i++) {
-      const [px, pz, sc] = pineSpots[i];
-      dummy.position.set(px, 1.9 * sc - 0.14, pz);
-      dummy.rotation.set(0, i * 0.9, 0);
-      dummy.scale.set(sc, sc, sc);
-      dummy.updateMatrix();
-      pineBodyInst.setMatrixAt(i, dummy.matrix);
-      dummy.position.set(px, 3.05 * sc - 0.14, pz);
-      dummy.updateMatrix();
-      pineCapInst.setMatrixAt(i, dummy.matrix);
-    }
-    pineBodyInst.instanceMatrix.needsUpdate = true;
-    pineCapInst.instanceMatrix.needsUpdate = true;
-
-    // 6 Cozy Warm-Lit Scandinavian Wooden Fjord Cabins nestled along fjord shore!
-    const cabinSpots: Array<[number, number, number]> = [
-      [-6.0, -64.0, 0.2], [2.5, -60.5, -0.15], [32.0, -54.0, 0.4], [41.5, -56.5, -0.3], [44.0, -28.0, 1.4], [-34.0, 6.0, 0.5],
-    ];
-    for (const [cxCab, czCab, rotY] of cabinSpots) {
-      const cab = new THREE.Group();
-      cab.position.set(cxCab, -0.14, czCab);
-      cab.rotation.y = rotY;
-      const body = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.2, 2.0, 2.6)), timberMat);
-      body.position.y = 1.0;
-      const roof = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(2.6, 1.6, 4)), snowMat);
-      roof.rotation.y = Math.PI / 4;
-      roof.position.y = 2.75;
-      const win = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.4, 0.72, 2.66)), warmWindowMat);
-      win.position.y = 1.05;
-      cab.add(body, roof, win);
-      this.oslGroup.add(cab);
-    }
-
-    // Warm Scandinavian Honey-Cedar Timber Canopy crowning Terminal + white runway snow shoulders
-    const timberCanopy = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(8.6, 0.42, 31.2)), timberMat);
-    timberCanopy.position.set(17.4, 3.68, -22.5);
-    const timberGable = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(3.2, 3.2, 29.6, 3)), timberMat);
-    timberGable.rotation.x = -Math.PI / 2;
-    timberGable.scale.set(1.38, 1.0, 0.46);
-    timberGable.position.set(17.4, 4.55, -22.5);
-    const oslSnowL = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(3.4, 54.0)), snowMat);
-    oslSnowL.rotation.x = -Math.PI / 2;
-    oslSnowL.position.set(-5.0, 0.028, -18.0);
-    const oslSnowR = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(2.0, 52.0)), snowMat);
-    oslSnowR.rotation.x = -Math.PI / 2;
-    oslSnowR.position.set(4.5, 0.028, -18.0);
-    this.oslGroup.add(pineBodyInst, pineCapInst, timberCanopy, timberGable, oslSnowL, oslSnowR);
-    this.oslGroup.visible = false;
-    this.runwayGroup.add(this.oslGroup);
-
-    // =========================================================================
-    // 5. KEF (雷克雅未克 · 蓝湖温泉火山极光岛): Volcanic Basalt Hills + Glowing Turquoise Blue Lagoon + Rising Geothermal Steam!
-    // =========================================================================
-    const basaltMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: '#1b2430', emissive: '#071c26', emissiveIntensity: 0.35, roughness: 0.78, metalness: 0.18 })
-    );
-    const iceMat = this.trackMat(
-      new THREE.MeshPhysicalMaterial({ color: '#a5f3fc', emissive: '#164e63', emissiveIntensity: 0.58, roughness: 0.14, metalness: 0.18, clearcoat: 1.0 })
-    );
-    const lagoonMat = this.trackMat(
-      new THREE.MeshBasicMaterial({ color: '#22d3ee', toneMapped: false })
-    );
-
-    // Glowing Luminous Turquoise Blue Lagoon Geothermal Pool tucked cleanly inside rear-left volcanic basin!
-    const lagoonPool = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(11.5, 11.5, 0.14, 24)), lagoonMat);
-    lagoonPool.scale.set(1.25, 1, 0.86);
-    lagoonPool.position.set(-34.0, -0.1, -74.0);
-    const lagoonGlow = this.makeWetReflectionQuad(30.0, 22.0, '#22d3ee', 0.42);
-    lagoonGlow.position.set(-34.0, -0.02, -74.0);
-    this.kefGroup.add(lagoonPool, lagoonGlow);
-
-    // Soft rising geothermal steam sprites drifting gently above the Blue Lagoon!
-    for (let s = 0; s < 6; s++) {
-      const ang = (s / 6) * Math.PI * 2;
-      const sx = -34.0 + Math.cos(ang) * 5.2;
-      const sz = -74.0 + Math.sin(ang) * 3.8;
-      const stMat = this.trackMat(
-        new THREE.SpriteMaterial({
-          map: this.textures.steamSpriteMap,
-          color: '#cffafe',
-          transparent: true,
-          opacity: 0.45,
-          depthWrite: false,
-          blending: THREE.AdditiveBlending,
-        })
-      );
-      const sp = new THREE.Sprite(stMat);
-      sp.scale.set(5.5, 5.5, 1);
-      sp.position.set(sx, 1.5, sz);
-      this.kefGroup.add(sp);
-      this.lagoonSteamSprites.push({ sprite: sp, baseX: sx, baseZ: sz, phase: s * 0.17 });
-    }
-
-    // Rugged Black Volcanic Basalt Hills & Snow-Crusted Lava Ridges framing the Grand Plinth (2 InstancedMeshes!)
-    const basaltSpots: Array<[number, number, number, number]> = [];
-    for (let x = -46; x <= 48; x += 8.5) basaltSpots.push([x, -94.0, 7.2, 8.5 + (Math.abs(x) % 5.5)]);
-    for (let z = 12; z >= -84; z -= 10.5) {
-      basaltSpots.push([-46.5, z, 5.8, 5.8 + (Math.abs(z) % 4.2)]);
-      basaltSpots.push([48.5, z, 6.2, 6.4 + (Math.abs(z * 0.7) % 4.8)]);
-    }
-    // Basalt boulder ring hugging the Blue Lagoon edge
-    for (let b = 0; b < 8; b++) {
-      const a = (b / 8) * Math.PI * 2;
-      basaltSpots.push([-34.0 + Math.cos(a) * 14.5, -74.0 + Math.sin(a) * 10.5, 3.2, 3.2]);
-    }
-    const basaltInst = new THREE.InstancedMesh(this.trackGeo(new THREE.ConeGeometry(1.0, 1.0, 6)), basaltMat, basaltSpots.length);
-    const iceCapInst = new THREE.InstancedMesh(this.trackGeo(new THREE.ConeGeometry(0.68, 0.42, 6)), iceMat, basaltSpots.length);
-    for (let i = 0; i < basaltSpots.length; i++) {
-      const [rx, rz, rw, rh] = basaltSpots[i];
-      dummy.position.set(rx, rh * 0.45 - 0.16, rz);
-      dummy.rotation.set(0, i * 1.1, 0);
-      dummy.scale.set(rw, rh, rw * 0.9);
-      dummy.updateMatrix();
-      basaltInst.setMatrixAt(i, dummy.matrix);
-      dummy.position.set(rx, rh * 0.78 - 0.16, rz);
-      dummy.scale.set(rw * 0.85, rh * 0.55, rw * 0.8);
-      dummy.updateMatrix();
-      iceCapInst.setMatrixAt(i, dummy.matrix);
-    }
-    basaltInst.instanceMatrix.needsUpdate = true;
-    iceCapInst.instanceMatrix.needsUpdate = true;
-
-    const iceSheetL = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(3.8, 54.0)), iceMat);
-    iceSheetL.rotation.x = -Math.PI / 2;
-    iceSheetL.position.set(-5.1, 0.028, -18.0);
-    const iceSheetR = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(2.2, 52.0)), iceMat);
-    iceSheetR.rotation.x = -Math.PI / 2;
-    iceSheetR.position.set(4.5, 0.028, -18.0);
-    const iceGlow = this.makeWetReflectionQuad(9.0, 56.0, '#67e8f9', 0.28);
-    iceGlow.position.set(0, 0.036, -18.0);
-    this.kefGroup.add(basaltInst, iceCapInst, iceSheetL, iceSheetR, iceGlow);
-    this.kefGroup.visible = false;
-    this.runwayGroup.add(this.kefGroup);
-
-    // =========================================================================
-    // 6. PBH (不丹帕罗 · 喜马拉雅峡谷宗堡秘境): Monumental Canyon Cliffs Flush Inside Walnut Plinth + Paro Chhu River + Cliffside Dzong Monastery!
-    // =========================================================================
-    const cliffMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: '#6b433b', emissive: '#381915', emissiveIntensity: 0.45, roughness: 0.86, metalness: 0.06 })
-    );
-    const bhutanGoldMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: '#f59e0b', emissive: '#b45309', emissiveIntensity: 0.68, roughness: 0.34, metalness: 0.58 })
-    );
-    const bhutanCrimsonMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: '#b91c1c', emissive: '#6e1111', emissiveIntensity: 0.52, roughness: 0.56 })
-    );
-    const whitewashMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: '#f5efe6', emissive: '#4d3a28', emissiveIntensity: 0.4, roughness: 0.72 })
-    );
-
-    // Winding Paro Chhu Himalayan Mountain River cutting cleanly along the left valley floor!
-    const paroRiver = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(6.8, 118.0)), waterMat);
-    paroRiver.rotation.x = -Math.PI / 2;
-    paroRiver.position.set(-28.5, -0.14, -41.0);
-    this.pbhGroup.add(paroRiver);
-
-    // Monumental Layered Terraced Himalayan Canyon Walls rising flush inside the Left, Right & Rear Walnut Box!
-    const cliffSpecs: Array<[number, number, number, number]> = [
-      // Left Himalayan canyon wall
-      [-42.0, 8.0, 10.5, 13.0], [-42.5, -10.0, 11.5, 16.5], [-43.0, -28.0, 12.0, 19.0], [-43.0, -48.0, 12.5, 22.0], [-42.0, -70.0, 13.0, 25.0], [-40.0, -90.0, 13.5, 27.0],
-      // Rear Himalayan valley amphitheater peaks
-      [-22.0, -90.0, 13.0, 24.5], [-4.0, -92.0, 12.0, 21.0], [16.0, -90.0, 13.0, 23.5], [36.0, -88.0, 13.5, 26.0],
-      // Right Himalayan canyon wall
-      [44.0, 6.0, 10.0, 12.5], [44.5, -14.0, 11.0, 16.0], [45.0, -34.0, 12.0, 18.5], [45.0, -56.0, 12.5, 21.5], [44.0, -74.0, 13.0, 24.0],
-    ];
-    const cliffInst = new THREE.InstancedMesh(this.trackGeo(new THREE.ConeGeometry(1, 1, 7)), cliffMat, cliffSpecs.length);
-    const cliffSnowInst = new THREE.InstancedMesh(this.trackGeo(new THREE.ConeGeometry(0.46, 0.34, 7)), snowMat, cliffSpecs.length);
-    for (let i = 0; i < cliffSpecs.length; i++) {
-      const [cxC, czC, r, h] = cliffSpecs[i];
-      dummy.position.set(cxC, h * 0.48 - 0.16, czC);
-      dummy.rotation.set(0, i * 0.85, 0);
-      dummy.scale.set(r, h, r * 1.15);
-      dummy.updateMatrix();
-      cliffInst.setMatrixAt(i, dummy.matrix);
-      dummy.position.set(cxC, h * 0.83 - 0.16, czC);
-      dummy.scale.set(r * 0.82, h * 0.65, r * 0.92);
-      dummy.updateMatrix();
-      cliffSnowInst.setMatrixAt(i, dummy.matrix);
-      if (i % 2 === 0) {
-        const lantern = this.makeLightSprite('#fbbf24', 1.75, 2.35);
-        lantern.position.set(cxC, h * 0.82, czC);
-        this.pbhGroup.add(lantern);
-      }
-    }
-    cliffInst.instanceMatrix.needsUpdate = true;
-    cliffSnowInst.instanceMatrix.needsUpdate = true;
-
-    // Warm Lantern-Lit Cliffside Bhutanese Dzong Monastery perched on the rear-left cliff terrace!
-    const monastery = new THREE.Group();
-    monastery.position.set(-34.0, 11.2, -62.0);
-    monastery.rotation.y = 0.42;
-    const mBase = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(8.5, 3.6, 5.4)), whitewashMat);
-    mBase.position.y = 1.8;
-    const mBand = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(8.8, 0.72, 5.7)), bhutanCrimsonMat);
-    mBand.position.y = 3.7;
-    const mRoof = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(9.6, 0.55, 6.4)), bhutanGoldMat);
-    mRoof.position.y = 4.25;
-    const mSpire = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.8, 2.2, 3.4)), whitewashMat);
-    mSpire.position.y = 5.4;
-    const mSpireRoof = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(3.2, 1.8, 4)), bhutanGoldMat);
-    mSpireRoof.rotation.y = Math.PI / 4;
-    mSpireRoof.position.y = 7.25;
-    const mWin = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(6.8, 0.75, 5.55)), warmWindowMat);
-    mWin.position.y = 2.45;
-    const mGlow = this.makeLightSprite('#fbbf24', 4.5, 2.2);
-    mGlow.position.set(0, 4.8, 2.8);
-    monastery.add(mBase, mBand, mRoof, mSpire, mSpireRoof, mWin, mGlow);
-    this.pbhGroup.add(monastery);
-
-    // Traditional Bhutanese Dzong Tiered Gold-Trimmed Pitched Roofs crowning Terminal & Cargo + Prayer Flags!
-    const dzongBand = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(8.6, 0.44, 31.2)), bhutanCrimsonMat);
-    dzongBand.position.set(17.4, 3.68, -22.5);
-    const dzongTier1 = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(9.2, 0.34, 31.8)), bhutanGoldMat);
-    dzongTier1.position.set(17.4, 4.02, -22.5);
-    const dzongTier2 = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(6.4, 0.46, 28.6)), bhutanCrimsonMat);
-    dzongTier2.position.set(17.4, 4.42, -22.5);
-    const dzongTier3 = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(4.4, 0.38, 26.2)), bhutanGoldMat);
-    dzongTier3.position.set(17.4, 4.82, -22.5);
-    const dzongFinial = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.42, 0.42, 23.0)), bhutanGoldMat);
-    dzongFinial.position.set(17.4, 5.18, -22.5);
-    const cargoGoldRoof = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(7.0, 0.34, 7.8)), bhutanGoldMat);
-    cargoGoldRoof.position.set(-14.6, 2.44, 7.8);
-    const flagColors = ['#3b82f6', '#f8fafc', '#ef4444', '#22c55e', '#facc15'];
-    for (let f = 0; f < 10; f++) {
-      const fx = f < 5 ? -16.5 + f * 2.1 : 7.8 + (f - 5) * 2.1;
-      const flag = new THREE.Mesh(
-        this.trackGeo(new THREE.BoxGeometry(0.45, 0.55, 0.08)),
-        this.trackMat(new THREE.MeshBasicMaterial({ color: flagColors[f % 5] }))
-      );
-      flag.position.set(fx, 1.1, 15.8);
-      this.pbhGroup.add(flag);
-    }
-    this.pbhGroup.add(cliffInst, cliffSnowInst, dzongBand, dzongTier1, dzongTier2, dzongTier3, dzongFinial, cargoGoldRoof);
-    this.pbhGroup.visible = false;
-    this.runwayGroup.add(this.pbhGroup);
-  }
-
-  private buildFuji(): void {
-    const points: THREE.Vector2[] = [];
-    const steps = 18;
-    for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
-      const radius = 4.8 + Math.pow(1 - t, 1.65) * 36.0;
-      const y = t * 19.5;
-      points.push(new THREE.Vector2(radius, y));
-    }
-    const fujiGeo = this.trackGeo(new THREE.LatheGeometry(points, 40));
-    const fujiMat = this.trackMat(
-      new THREE.ShaderMaterial({
-        transparent: true,
-        uniforms: {
-          uBaseColor: { value: new THREE.Color('#1d153c') },
-          uSnowColor: { value: new THREE.Color('#fbcfe8') },
-        },
-        vertexShader: `
-          varying float vY;
-          void main() {
-            vY = position.y;
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-          }
-        `,
-        fragmentShader: `
-          uniform vec3 uBaseColor;
-          uniform vec3 uSnowColor;
-          varying float vY;
-          void main() {
-            float snow = smoothstep(12.0, 15.2, vY);
-            vec3 col = mix(uBaseColor, uSnowColor, snow * 0.72);
-            float alpha = smoothstep(0.0, 5.5, vY) * 0.78;
-            gl_FragColor = vec4(col, alpha);
-          }
-        `,
-      })
-    );
-    const fujiMesh = new THREE.Mesh(fujiGeo, fujiMat);
-    this.fujiGroup.add(fujiMesh);
-    this.fujiGroup.position.set(-28, -14.0, -135);
-    this.fujiGroup.visible = false;
-  }
-
-  private buildAurora(): void {
-    // Sweeping Luminous Emerald-Cyan-Violet Aurora Borealis Curtains arching vividly over KEF in BOTH Lobby & Cockpit!
-    const ribbonGeo = this.trackGeo(new THREE.PlaneGeometry(118, 22, 44, 6));
-    for (let i = 0; i < 3; i++) {
-      const mat = this.trackMat(
-        new THREE.ShaderMaterial({
-          transparent: true,
-          depthWrite: false,
-          side: THREE.DoubleSide,
-          blending: THREE.AdditiveBlending,
-          uniforms: {
-            uTime: { value: 0 },
-            uOffset: { value: i * 2.1 },
-            uColorA: { value: new THREE.Color(i === 0 ? '#10b981' : i === 1 ? '#22d3ee' : '#34d399') },
-            uColorB: { value: new THREE.Color(i === 0 ? '#38bdf8' : i === 1 ? '#a855f7' : '#2dd4bf') },
-          },
-          vertexShader: `
-            uniform float uTime;
-            uniform float uOffset;
-            varying vec2 vUv;
-            void main() {
-              vUv = uv;
-              vec3 pos = position;
-              pos.z += sin(pos.x * 0.065 + uTime * 0.65 + uOffset) * 7.5;
-              pos.y += cos(pos.x * 0.045 - uTime * 0.45 + uOffset) * 2.6;
-              gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
-            }
-          `,
-          fragmentShader: `
-            uniform float uTime;
-            uniform float uOffset;
-            uniform vec3 uColorA;
-            uniform vec3 uColorB;
-            varying vec2 vUv;
-            void main() {
-              float vertFade = sin(vUv.y * 3.14159);
-              float horizFade = smoothstep(0.0, 0.18, vUv.x) * smoothstep(1.0, 0.82, vUv.x);
-              float streaks = 0.52 + 0.48 * sin(vUv.x * 42.0 + uTime * 0.9 + uOffset);
-              float alpha = vertFade * vertFade * horizFade * streaks * 0.72;
-              vec3 col = mix(uColorA, uColorB, vUv.y);
-              gl_FragColor = vec4(col, alpha);
-            }
-          `,
-        })
-      );
-      this.auroraMaterials.push(mat);
-      const mesh = new THREE.Mesh(ribbonGeo, mat);
-      mesh.position.set(i === 0 ? -8 : i === 1 ? 14 : 2, 12 + i * 5.2, -78 - i * 14);
-      mesh.rotation.y = i === 0 ? 0.14 : i === 1 ? -0.16 : 0.04;
-      this.auroraGroup.add(mesh);
-    }
-    this.auroraGroup.visible = false;
-  }
-
   private buildClouds(): void {
-    // Subtle dark-blue nocturnal mist wisps drifting gently from ahead (-Z) to behind (+Z)
     let seed = 4242;
     const rand = () => {
       seed = (seed * 16807) % 2147483647;
       return (seed - 1) / 2147483646;
     };
 
-    const cloudCount = 16;
+    const cloudCount = 24;
     for (let i = 0; i < cloudCount; i++) {
       const mat = this.trackMat(
         new THREE.SpriteMaterial({
           map: this.textures.cloudSpriteMap,
-          color: ATMOSPHERES.yul.cloudTint.clone(),
+          color: ATMOSPHERES.hnd.cloudTint.clone(),
           transparent: true,
-          opacity: 0.18 + rand() * 0.14,
+          opacity: 0.22 + rand() * 0.18,
           depthWrite: false,
         })
       );
       this.cloudMaterials.push(mat);
       const sprite = new THREE.Sprite(mat);
-      const baseX = (rand() - 0.5) * 110;
-      const baseY = 9.0 + rand() * 16.0;
-      const z = -14 - rand() * 120;
-      const scaleW = 16 + rand() * 20;
-      sprite.scale.set(scaleW, scaleW * (0.34 + rand() * 0.12), 1);
+      const baseX = (rand() - 0.5) * 185;
+      const baseY = i < 8 ? -2.0 + rand() * 11.0 : 12.0 + rand() * 24.0;
+      const z = -15 - rand() * 195;
+      const scaleW = 24 + rand() * 34;
+      sprite.scale.set(scaleW, scaleW * (0.3 + rand() * 0.14), 1);
       sprite.position.set(baseX, baseY, z);
       this.bankGroup.add(sprite);
 
@@ -3088,15 +2199,9 @@ export class WorldEnvironment {
   }
 
   private buildTrafficPool(): void {
-    const bodyMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.36, metalness: 0.45 })
-    );
-    const wingMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.42, metalness: 0.4 })
-    );
-    const tailMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.35, metalness: 0.3 })
-    );
+    const bodyMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.36, metalness: 0.45 }));
+    const wingMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.42, metalness: 0.4 }));
+    const tailMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.35, metalness: 0.3 }));
 
     const fuseGeo = this.trackGeo(new THREE.CylinderGeometry(0.11, 0.16, 2.2, 10));
     fuseGeo.rotateX(Math.PI / 2);
@@ -3139,7 +2244,7 @@ export class WorldEnvironment {
   }
 
   public syncState(state: ClientGameState | null, scenario: AirportScenario, weatherOverride?: WeatherType): void {
-    const atmo = ATMOSPHERES[scenario.id] ?? ATMOSPHERES.yul;
+    const atmo = ATMOSPHERES[scenario.id] ?? ATMOSPHERES.hnd;
     this.targetAtmosphere = atmo;
     const prevWeather = this.currentWeather;
     const nextWeather: WeatherType = weatherOverride ?? state?.weather ?? 'rain';
@@ -3148,7 +2253,6 @@ export class WorldEnvironment {
     const scenarioChanged = this.currentScenarioId !== scenario.id;
 
     if (nextWeather === 'storm' && prevWeather !== 'storm') {
-      // Trigger first dramatic storm lightning flash smoothly ~3s after entering Storm weather
       this.lightningCooldown = 2.8;
     } else if (nextWeather !== 'storm') {
       this.lightningAge = -1;
@@ -3156,60 +2260,75 @@ export class WorldEnvironment {
       this.lightningIntensity = 0;
     }
 
-    // Update dynamic per-airport brass plaque, terminal neon signboard & signature plinth props!
     if (scenarioChanged) {
       this.currentScenarioId = scenario.id;
+      const isPbh = scenario.id === 'pbh';
+
+      // Swap photographic sky panorama (`sky-aurora-panorama.jpg` for KEF/OSL, `sky-dusk-panorama.jpg` for HND/YUL/LHR/PBH!)
+      this.useAuroraSky = atmo.useAurora;
+      this.skyUniforms.uSkyMap.value = this.useAuroraSky
+        ? this.textures.skyAuroraPanoramaMap
+        : this.textures.skyDuskPanoramaMap;
+      this.targetSkyTint.copy(atmo.skyTint);
+      this.skyUniforms.uSkyTint.value.copy(atmo.skyTint);
+      this.skyUniforms.uTopColor.value.copy(atmo.topColor);
+      this.skyUniforms.uMidColor.value.copy(atmo.midColor);
+      this.skyUniforms.uHorizonColor.value.copy(atmo.horizonColor);
+      this.skyUniforms.uGroundColor.value.copy(atmo.groundColor);
+
+      // Update per-airport ICAO Annex 14 primary runway markings, holding signs, terminal neon sign & welcome plaque!
+      if (this.rwyMat) {
+        this.rwyMat.map = this.textures.getRunwayTexture(atmo.rwyNum);
+        this.rwyMat.needsUpdate = true;
+      }
+      if (this.shoulderMat) {
+        this.shoulderMat.color.copy(atmo.shoulderColor);
+      }
+      if (this.terminalRoofMat) {
+        this.terminalRoofMat.color.copy(atmo.terminalRoofColor);
+        this.terminalRoofMat.emissive.copy(atmo.terminalRoofEmissive);
+      }
+      for (const hs of this.holdSignMats) {
+        const hTex = this.textures.getHoldSignTexture(atmo.rwyNum, hs.code);
+        hs.mat.map = hTex;
+        hs.mat.emissiveMap = hTex;
+        hs.mat.needsUpdate = true;
+      }
       const plaqueTex = this.textures.getBrassPlaqueTexture(scenario.id);
-      this.brassPlaqueMat.map = plaqueTex;
-      this.brassPlaqueMat.emissiveMap = plaqueTex;
-      this.brassPlaqueMat.needsUpdate = true;
+      this.welcomePlaqueMat.map = plaqueTex;
+      this.welcomePlaqueMat.emissiveMap = plaqueTex;
+      this.welcomePlaqueMat.needsUpdate = true;
 
       const signTex = this.textures.getTerminalSignTexture(scenario.id);
       this.terminalSignMat.map = signTex;
       this.terminalSignMat.emissiveMap = signTex;
       this.terminalSignMat.needsUpdate = true;
 
-      this.busBodyMat.color.set(atmo.londonBus ? '#dc2626' : '#e2e8f0');
-      if (this.londonBusUpperDeck) {
-        this.londonBusUpperDeck.visible = atmo.londonBus;
-      }
-      this.yulGroup.visible = scenario.id === 'yul';
-      this.lhrGroup.visible = scenario.id === 'lhr';
-      this.hndGroup.visible = scenario.id === 'hnd';
-      this.oslGroup.visible = scenario.id === 'osl';
-      this.kefGroup.visible = scenario.id === 'kef';
-      this.pbhGroup.visible = scenario.id === 'pbh';
-      // Mt. Fuji is now physically sculpted INSIDE the HND Grand Walnut Plinth — keep floating exterior fujiGroup hidden!
-      this.fujiGroup.visible = false;
-      this.auroraGroup.visible = atmo.aurora;
-      if (this.hedgeInst) {
-        this.hedgeInst.visible = atmo.showHedges;
-      }
-      if (this.regionalGroundMat) {
-        const regColors: Record<string, [string, string]> = {
-          yul: ['#7a96b4', '#1d2d44'],
-          lhr: ['#12221c', '#07110e'],
-          hnd: ['#082442', '#0a2240'],
-          osl: ['#94b4d2', '#203652'],
-          kef: ['#1a2836', '#0b1e2c'],
-          pbh: ['#4a312c', '#241412'],
-        };
-        const [rc, re] = regColors[scenario.id] ?? regColors.yul;
-        this.regionalGroundMat.color.set(rc);
-        this.regionalGroundMat.emissive.set(re);
-      }
-      // Snap key sky gradient colors immediately when switching airport cards in Lobby!
-      this.skyUniforms.uTopColor.value.copy(atmo.topColor);
-      this.skyUniforms.uMidColor.value.copy(atmo.midColor);
-      this.skyUniforms.uHorizonColor.value.copy(atmo.horizonColor);
-      this.skyUniforms.uGroundColor.value.copy(atmo.groundColor);
+      // Toggle airport-specific multi-runway & terminal architecture!
+      this.modernTerminalGroup.visible = !isPbh;
+      this.pbhTerminalGroup.visible = isPbh;
+      this.modernLeftIndustrialGroup.visible = !isPbh;
+      this.hndMarinePierGroup.visible = scenario.id === 'hnd';
+      this.hndDRunwayGroup.visible = scenario.id === 'hnd';
+      this.lhrParallelGroup.visible = scenario.id === 'lhr';
+      this.oslParallelGroup.visible = scenario.id === 'osl';
+      this.crosswindRunwayGroup.visible = scenario.id === 'yul' || scenario.id === 'kef';
+
+      // Sync delegated modular regional world & living traffic!
+      this.regionalWorlds.setScenario(scenario.id);
+      this.airportTraffic.setScenario(scenario.id);
     }
 
-    // Apply live tarmac/runway frost sheen & floodlight cone density for active airport + weather combination!
     if (scenarioChanged || weatherChanged) {
+      this.regionalWorlds.setWeather(nextWeather);
+
       const snowTint = nextWeather === 'snow' ? 0.44 : 0.0;
       const coneMul =
         nextWeather === 'fog' ? 1.48 : nextWeather === 'clear' ? 0.72 : nextWeather === 'storm' ? 1.18 : 1.0;
+
+      // Crisp moon visibility per weather
+      this.skyUniforms.uMoonAmount.value =
+        nextWeather === 'clear' ? 1.0 : nextWeather === 'rain' ? 0.26 : nextWeather === 'storm' ? 0.0 : 0.14;
 
       if (this.wetTarmacMat) {
         this.wetTarmacMat.color.copy(atmo.tarmacColor).lerp(new THREE.Color('#3c5574'), snowTint);
@@ -3235,23 +2354,22 @@ export class WorldEnvironment {
 
     const isLobby = !state || state.phase === 'lobby';
     this.isLobby = isLobby;
-    this.isIceMode = Boolean(scenario.modules.iceBrakes);
     this.currentWind = state ? state.currentWind : 0;
     this.isCrashed = state?.phase === 'lost';
     this.isWon = state?.phase === 'won';
 
     if (isLobby) {
       this.targetAxis = 0;
-      // Authentic airborne final-approach glideslope above & 20 units behind the museum diorama rim!
-      this.targetRunwayZ = -42.0;
-      this.targetRunwayY = -9.6;
+      // Airborne final approach glideslope overlooking Runway 34R threshold (+26 local -> -26 world!) & vast Tokyo Bay!
+      this.targetRunwayZ = -52.0;
+      this.targetRunwayY = -10.5;
       this.targetPitchRad = 0.015;
       this.flightSpeed = 0.9;
       this.setPapiMode('ideal');
     } else if (state.phase === 'won') {
       this.targetAxis = 0;
-      // Main landing gear tires settle flush onto the glistening wet touchdown zone!
-      this.targetRunwayZ = -12.0;
+      // Main landing gear tires settle flush onto the glistening wet aiming point (`local z = +16.0`)!
+      this.targetRunwayZ = -16.0;
       this.targetRunwayY = -0.82;
       this.targetPitchRad = 0.032;
       this.flightSpeed = 0.35;
@@ -3260,30 +2378,25 @@ export class WorldEnvironment {
       this.targetAxis = state.axis;
       const lastTileIdx = Math.max(1, scenario.approachTraffic.length - 1);
       const remainingTiles = Math.max(0, lastTileIdx - state.approachPos);
-      const distNorm = Math.min(1, remainingTiles / lastTileIdx); // 1.0 = 6 tiles out -> 0.0 = at airport
-      const altNorm = Math.min(1, Math.max(0, state.altitude / 6000)); // 1.0 = 6000ft -> 0.0 = 0ft
+      const distNorm = Math.min(1, remainingTiles / lastTileIdx);
+      const altNorm = Math.min(1, Math.max(0, state.altitude / 6000));
 
-      // True 3D Glideslope Distance & Altitude Progression:
-      // Round 1 (6 tiles, 6000ft) -> runwayZ=-55 (threshold 42u ahead, walnut rim 33u ahead!), runwayY=-12.5 high!
-      // Short Final (0 tiles, 1000ft) -> runwayZ=-18, runwayY=-2.4 -> Touchdown (-12, -0.82)!
-      this.targetRunwayZ = THREE.MathUtils.lerp(-18.0, -55.0, distNorm * 0.78 + altNorm * 0.22);
-      this.targetRunwayY = THREE.MathUtils.lerp(-1.95, -12.5, altNorm * 0.78 + distNorm * 0.22);
+      // True 3D Glideslope Distance & Altitude Progression aligned to threshold `local z = +26.0`:
+      // Round 1 (6 tiles, 6000ft) -> runwayZ = -68 (threshold 42u ahead!), runwayY = -13.5 high!
+      // Short Final (0 tiles, 1000ft) -> runwayZ = -26, runwayY = -2.2 -> Touchdown (-16, -0.82)!
+      this.targetRunwayZ = THREE.MathUtils.lerp(-26.0, -68.0, distNorm * 0.78 + altNorm * 0.22);
+      this.targetRunwayY = THREE.MathUtils.lerp(-2.2, -13.5, altNorm * 0.78 + distNorm * 0.22);
       this.targetPitchRad = THREE.MathUtils.lerp(0.01, -0.028, 1 - altNorm);
 
       const spd = state.lastSpeed ?? 6;
       this.flightSpeed = 0.75 + (spd / 12) * 1.05;
 
       const approachProgress = 1 - distNorm;
-      if (altNorm > 1 - approachProgress + 0.3) {
-        this.setPapiMode('high');
-      } else if (1 - approachProgress > altNorm + 0.3) {
-        this.setPapiMode('low');
-      } else {
-        this.setPapiMode('ideal');
-      }
+      if (altNorm > 1 - approachProgress + 0.3) this.setPapiMode('high');
+      else if (1 - approachProgress > altNorm + 0.3) this.setPapiMode('low');
+      else this.setPapiMode('ideal');
     }
 
-    // In Lobby diorama showcase, keep sky clean around the hero plinth; in-flight place traffic cleanly along glideslope!
     const trafficArr = isLobby ? [] : state.approachTraffic;
     const pos = state && !isLobby ? state.approachPos : 0;
     this.syncTrafficPlanes(trafficArr, pos, isLobby);
@@ -3292,13 +2405,9 @@ export class WorldEnvironment {
   private setPapiMode(mode: 'ideal' | 'high' | 'low'): void {
     this.papiSprites.forEach((sp, i) => {
       const mat = sp.material as THREE.SpriteMaterial;
-      if (mode === 'high') {
-        mat.color.set(i < 3 ? '#ffffff' : '#ef4444').multiplyScalar(2.3);
-      } else if (mode === 'low') {
-        mat.color.set('#ef4444').multiplyScalar(2.5);
-      } else {
-        mat.color.set(i < 2 ? '#ffffff' : '#ef4444').multiplyScalar(2.3);
-      }
+      if (mode === 'high') mat.color.set(i < 3 ? '#ffffff' : '#ef4444').multiplyScalar(2.3);
+      else if (mode === 'low') mat.color.set('#ef4444').multiplyScalar(2.5);
+      else mat.color.set(i < 2 ? '#ffffff' : '#ef4444').multiplyScalar(2.3);
     });
   }
 
@@ -3306,7 +2415,10 @@ export class WorldEnvironment {
     pmremGenerator: THREE.PMREMGenerator,
     scenarioId: string
   ): THREE.WebGLRenderTarget {
-    const atmo = ATMOSPHERES[scenarioId] ?? ATMOSPHERES.yul;
+    const atmo = ATMOSPHERES[scenarioId] ?? ATMOSPHERES.hnd;
+    const prevMap = this.skyUniforms.uSkyMap.value;
+    const prevMix = this.skyUniforms.uSkyPhotoMix.value;
+    const prevTint = this.skyUniforms.uSkyTint.value.clone();
     const prevTop = this.skyUniforms.uTopColor.value.clone();
     const prevMid = this.skyUniforms.uMidColor.value.clone();
     const prevHor = this.skyUniforms.uHorizonColor.value.clone();
@@ -3314,16 +2426,26 @@ export class WorldEnvironment {
     const prevSun = this.skyUniforms.uSunColor.value.clone();
     const prevDir = this.skyUniforms.uSunDir.value.clone();
 
-    // Slightly brighter studio IBL capture so wet puddles & brushed aluminum cockpit metals sparkle cleanly
-    this.skyUniforms.uTopColor.value.copy(atmo.topColor).lerp(new THREE.Color('#13294d'), 0.45);
-    this.skyUniforms.uMidColor.value.copy(atmo.midColor).lerp(new THREE.Color('#1e3a66'), 0.45);
-    this.skyUniforms.uHorizonColor.value.copy(atmo.horizonColor).lerp(new THREE.Color('#3b5582'), 0.45);
-    this.skyUniforms.uGroundColor.value.set('#2a1d14'); // warm subtle museum tabletop bounce!
+    // Capture REAL 2048x1024 photographic backlit cloud/aurora panorama directly into PMREM IBL!
+    const useAurora = atmo.useAurora;
+    const hasPhoto = useAurora ? this.textures.skyAuroraLoaded : this.textures.skyDuskLoaded;
+    this.skyUniforms.uSkyMap.value = useAurora
+      ? this.textures.skyAuroraPanoramaMap
+      : this.textures.skyDuskPanoramaMap;
+    this.skyUniforms.uSkyPhotoMix.value = hasPhoto ? 1.0 : 0.0;
+    this.skyUniforms.uSkyTint.value.copy(atmo.skyTint).lerp(new THREE.Color('#ffffff'), 0.22);
+    this.skyUniforms.uTopColor.value.copy(atmo.topColor).lerp(new THREE.Color('#13294d'), 0.42);
+    this.skyUniforms.uMidColor.value.copy(atmo.midColor).lerp(new THREE.Color('#1e3a66'), 0.42);
+    this.skyUniforms.uHorizonColor.value.copy(atmo.horizonColor).lerp(new THREE.Color('#3b5582'), 0.42);
+    this.skyUniforms.uGroundColor.value.set('#182436');
     this.skyUniforms.uSunColor.value.copy(atmo.sunColor);
     this.skyUniforms.uSunDir.value.copy(atmo.sunDirection);
 
     const rt = pmremGenerator.fromScene(this.skyCaptureScene, 0.04);
 
+    this.skyUniforms.uSkyMap.value = prevMap;
+    this.skyUniforms.uSkyPhotoMix.value = prevMix;
+    this.skyUniforms.uSkyTint.value.copy(prevTint);
     this.skyUniforms.uTopColor.value.copy(prevTop);
     this.skyUniforms.uMidColor.value.copy(prevMid);
     this.skyUniforms.uHorizonColor.value.copy(prevHor);
@@ -3348,16 +2470,16 @@ export class WorldEnvironment {
   public getFogDensity(): number {
     switch (this.currentWeather) {
       case 'clear':
-        return 0.0017;
+        return this.externalView ? 0.0014 : 0.0018;
       case 'fog':
-        return this.externalView ? 0.0094 : 0.0148;
+        return this.externalView ? 0.0068 : 0.0138;
       case 'storm':
-        return this.externalView ? 0.0046 : 0.0062;
+        return this.externalView ? 0.0036 : 0.0058;
       case 'snow':
-        return this.externalView ? 0.0038 : 0.0052;
+        return this.externalView ? 0.0032 : 0.0048;
       case 'rain':
       default:
-        return this.targetAtmosphere.fogDensity;
+        return this.externalView ? this.targetAtmosphere.fogDensity : this.targetAtmosphere.fogDensity * 1.35;
     }
   }
 
@@ -3375,7 +2497,7 @@ export class WorldEnvironment {
 
   public setFastMode(fast: boolean): void {
     for (let i = 0; i < this.clouds.length; i++) {
-      this.clouds[i].sprite.visible = !fast || i < 8;
+      this.clouds[i].sprite.visible = !fast || i < 10;
     }
     this.rainGeo.setDrawRange(0, fast ? 960 : this.rainCount * 2);
   }
@@ -3393,9 +2515,8 @@ export class WorldEnvironment {
     if (key === this.lastTrafficKey) return;
     this.lastTrafficKey = key;
 
-    // Position active traffic aircraft cleanly ALONG the 3D glideslope corridor between the jet and runway threshold!
     const remainingSpan = Math.max(1, approachTraffic.length - approachPos);
-    const threshZ = this.targetRunwayZ + 10.0;
+    const threshZ = this.targetRunwayZ + 26.0;
     const threshY = this.targetRunwayY + 1.8;
 
     const desiredPositions: THREE.Vector3[] = [];
@@ -3408,7 +2529,7 @@ export class WorldEnvironment {
         if (desiredPositions.length >= this.trafficPool.length) break;
         const side = planeOrder % 2 === 0 ? -1 : 1;
         const lane = Math.floor(planeOrder / 2) % 3;
-        const z = THREE.MathUtils.lerp(-7.5, threshZ - 2.0, t) - k * 2.2;
+        const z = THREE.MathUtils.lerp(-8.0, threshZ - 2.0, t) - k * 2.2;
         const y = THREE.MathUtils.lerp(-0.4, threshY, t) + (k % 2) * 0.75;
         const x = side * (2.6 + lane * 1.9 + (relTile % 2) * 0.55);
         desiredPositions.push(new THREE.Vector3(x, y, z));
@@ -3443,37 +2564,27 @@ export class WorldEnvironment {
     const colorLerp = 1 - Math.exp(-safeDt / 0.42);
     this.skyUniforms.uTime.value = elapsed;
 
-    // 1. Smoothly blend nocturnal gallery sky & per-airport hedge mood
+    // 1. Photographic Sky Panorama Blend + Smooth Nocturnal Atmospheric Colors
+    const photoReady = this.useAuroraSky ? this.textures.skyAuroraLoaded : this.textures.skyDuskLoaded;
+    this.skyUniforms.uSkyPhotoMix.value = THREE.MathUtils.lerp(
+      this.skyUniforms.uSkyPhotoMix.value,
+      photoReady ? 1.0 : 0.0,
+      Math.min(1, safeDt * 4.5)
+    );
+    this.skyUniforms.uSkyTint.value.lerp(this.targetSkyTint, colorLerp);
     this.skyUniforms.uTopColor.value.lerp(this.targetAtmosphere.topColor, colorLerp);
     this.skyUniforms.uMidColor.value.lerp(this.targetAtmosphere.midColor, colorLerp);
     this.skyUniforms.uHorizonColor.value.lerp(this.targetAtmosphere.horizonColor, colorLerp);
     this.skyUniforms.uGroundColor.value.lerp(this.targetAtmosphere.groundColor, colorLerp);
     this.skyUniforms.uSunColor.value.lerp(this.targetAtmosphere.sunColor, colorLerp);
     this.skyUniforms.uSunDir.value.lerp(this.targetAtmosphere.sunDirection, colorLerp).normalize();
-    this.hedgeMat.color.lerp(this.targetAtmosphere.hedgeColor, colorLerp);
 
     const targetEmergency = this.isCrashed ? 0.52 + 0.14 * Math.sin(elapsed * 7) : 0;
-    this.emergencyTint = THREE.MathUtils.lerp(
-      this.emergencyTint,
-      targetEmergency,
-      1 - Math.exp(-safeDt / 0.25)
-    );
+    this.emergencyTint = THREE.MathUtils.lerp(this.emergencyTint, targetEmergency, 1 - Math.exp(-safeDt / 0.25));
     this.skyUniforms.uEmergencyTint.value = this.emergencyTint;
 
-    // 2. Smooth Aircraft Bank (interior cockpit tilts world; external museum diorama stays gracefully level!)
-    const gentleSway = this.isWon || this.externalView ? 0 : Math.sin(elapsed * 0.7) * 0.006;
-    const crashRoll = this.isCrashed && !this.externalView ? Math.sign(this.targetAxis || 1) * 0.42 : 0;
-    const desiredBank = this.externalView
-      ? 0
-      : (this.targetAxis * 12 * Math.PI) / 180 + gentleSway + crashRoll;
-    const desiredPitch = this.externalView ? 0 : this.targetPitchRad;
-    this.currentBankRad = THREE.MathUtils.lerp(this.currentBankRad, desiredBank, 1 - Math.exp(-safeDt / 0.26));
-    this.currentPitchRad = THREE.MathUtils.lerp(this.currentPitchRad, desiredPitch, 1 - Math.exp(-safeDt / 0.36));
-    this.bankGroup.rotation.z = this.currentBankRad;
-    this.bankGroup.rotation.x = this.currentPitchRad;
-
-    // 1b. Dynamic Weather Sky Mood: Clear Stars, Brooding Storm Darkening & Realistic Distant Double-Flash Lightning!
-    const targetStarOpacity = this.currentWeather === 'clear' ? 0.92 : 0.0;
+    // 1b. Dynamic Weather Sky Mood: Clear Stars, Storm Darkening & Realistic Double-Flash Sheet Lightning!
+    const targetStarOpacity = this.currentWeather === 'clear' ? 0.94 : 0.0;
     this.starMat.opacity = THREE.MathUtils.lerp(this.starMat.opacity, targetStarOpacity, safeDt * 3.2);
     this.starPoints.visible = this.starMat.opacity > 0.02;
 
@@ -3488,16 +2599,11 @@ export class WorldEnvironment {
       if (this.lightningAge >= 0) {
         this.lightningAge += safeDt;
         const a = this.lightningAge;
-        // Authentic double-pulse distant sheet lightning waveform (sharp peak -> dip -> stronger peak -> sky fade)
-        if (a < 0.08) {
-          this.lightningIntensity = (a / 0.08) * 0.82;
-        } else if (a < 0.15) {
-          this.lightningIntensity = 0.18;
-        } else if (a < 0.24) {
-          this.lightningIntensity = 1.0;
-        } else if (a < 0.56) {
-          this.lightningIntensity = Math.max(0, 1.0 - (a - 0.24) / 0.32);
-        } else {
+        if (a < 0.08) this.lightningIntensity = (a / 0.08) * 0.82;
+        else if (a < 0.15) this.lightningIntensity = 0.18;
+        else if (a < 0.24) this.lightningIntensity = 1.0;
+        else if (a < 0.56) this.lightningIntensity = Math.max(0, 1.0 - (a - 0.24) / 0.32);
+        else {
           this.lightningAge = -1;
           this.lightningIntensity = 0;
         }
@@ -3523,7 +2629,19 @@ export class WorldEnvironment {
     }
     this.skyUniforms.uLightningFlash.value = this.lightningIntensity;
 
-    // 3. Diorama Approach Descent & Subtle Dotted Cyan-Emerald ILS Glideslope Path
+    // 2. Smooth Aircraft Bank (interior cockpit tilts world; external stays gracefully level!)
+    const gentleSway = this.isWon || this.externalView ? 0 : Math.sin(elapsed * 0.7) * 0.006;
+    const crashRoll = this.isCrashed && !this.externalView ? Math.sign(this.targetAxis || 1) * 0.42 : 0;
+    const desiredBank = this.externalView
+      ? 0
+      : (this.targetAxis * 12 * Math.PI) / 180 + gentleSway + crashRoll;
+    const desiredPitch = this.externalView ? 0 : this.targetPitchRad;
+    this.currentBankRad = THREE.MathUtils.lerp(this.currentBankRad, desiredBank, 1 - Math.exp(-safeDt / 0.26));
+    this.currentPitchRad = THREE.MathUtils.lerp(this.currentPitchRad, desiredPitch, 1 - Math.exp(-safeDt / 0.36));
+    this.bankGroup.rotation.z = this.currentBankRad;
+    this.bankGroup.rotation.x = this.currentPitchRad;
+
+    // 3. Approach Glideslope Descent & Chasing Dotted Cyan-Emerald ILS Path
     const rwyDamp = 1 - Math.exp(-safeDt / 0.42);
     this.currentRunwayZ = THREE.MathUtils.lerp(this.currentRunwayZ, this.targetRunwayZ, rwyDamp);
     this.currentRunwayY = THREE.MathUtils.lerp(this.currentRunwayY, this.targetRunwayY, rwyDamp);
@@ -3535,21 +2653,20 @@ export class WorldEnvironment {
       const startY = -0.55;
       const startZ = -3.8;
       const endY = this.currentRunwayY + 0.38;
-      const endZ = this.currentRunwayZ + 8.5;
+      const endZ = this.currentRunwayZ + 24.5;
       const dy = endY - startY;
       const dz = endZ - startZ;
-      const pitch = Math.atan2(dy, -dz); // slopes smoothly down toward runway threshold!
+      const pitch = Math.atan2(dy, -dz);
       const pulsePhase = (elapsed * 2.4) % 1.0;
 
       for (let i = 0; i < this.glideslopeCount; i++) {
         const t = (i + 0.5) / this.glideslopeCount;
         this.scratchDummy.position.set(0, startY + dy * t, startZ + dz * t);
         this.scratchDummy.rotation.set(pitch, 0, 0);
-        this.scratchDummy.scale.set(1, 1, 1);
+        this.scratchDummy.scale.setScalar(1);
         this.scratchDummy.updateMatrix();
         this.glideslopeInst.setMatrixAt(i, this.scratchDummy.matrix);
 
-        // Chasing luminous cyan-emerald wave guiding the eye down the glideslope!
         const waveDist = Math.abs(((t - pulsePhase + 1) % 1) - 0.5);
         const pulse = 0.42 + 0.58 * Math.max(0, 1 - waveDist * 4.5);
         this.scratchColor.setRGB(0.22 * pulse, 0.88 * pulse, 0.86 * pulse);
@@ -3559,11 +2676,15 @@ export class WorldEnvironment {
       if (this.glideslopeInst.instanceColor) this.glideslopeInst.instanceColor.needsUpdate = true;
     }
 
-    // 4. Animated Airport Beacons, ASR Radar, Follow-Me Van, Windsock & Chasing Rabbit Approach Strobes
+    // 4. Update Delegated Unconfined Regional Worlds & Living Multi-Aircraft / Vehicle Ecosystem!
+    this.regionalWorlds.update(safeDt, elapsed, this.currentWind);
+    this.airportTraffic.update(safeDt, elapsed, this.currentWind);
+
+    // 5. Animated ATC Beacons, ASR Radar, Windsock, Chasing ALSF-2 Rabbit Strobes & Wet Puddle Ripples
     if (this.atcBeaconSprite) {
       const flash = 0.38 + 0.62 * Math.pow(0.5 + 0.5 * Math.sin(elapsed * 3.2), 3);
       (this.atcBeaconSprite.material as THREE.SpriteMaterial).opacity = flash;
-      const bs = 1.15 + flash * 0.85;
+      const bs = 1.2 + flash * 0.85;
       this.atcBeaconSprite.scale.set(bs, bs, 1);
     }
     if (this.atcRadarPivot) {
@@ -3575,109 +2696,22 @@ export class WorldEnvironment {
         (rb.material as THREE.SpriteMaterial).opacity = redPulse;
       }
     }
-    if (this.followMeBeacon) {
-      const p = 0.25 + 0.75 * Math.pow(0.5 + 0.5 * Math.sin(elapsed * 7.2), 3);
-      (this.followMeBeacon.material as THREE.SpriteMaterial).opacity = p;
-    }
     if (this.windsockPivot) {
       const baseAng = this.currentWind !== 0 ? (this.currentWind > 0 ? 0.0 : Math.PI) : 0.35;
       this.windsockPivot.rotation.y = baseAng + Math.sin(elapsed * 3.8) * 0.14;
       this.windsockPivot.rotation.z = -0.18 + Math.sin(elapsed * 5.2) * 0.06;
     }
 
-    // 4b. Living Animated Miniature Airport Ground Life (Shuttle Bus, Taxis, Follow-Me Van, Baggage Tug Train, Marshallers & Walkers!)
-    for (let i = 0; i < this.movingVehicles.length; i++) {
-      const v = this.movingVehicles[i];
-      const u = ((elapsed / v.cycleSec) + v.phaseOffset) % 1.0;
-      if (v.pingPong) {
-        // Smooth ping-pong back & forth along apron service lane with gentle turnaround deceleration
-        const forward = u < 0.5;
-        const localT = forward ? u * 2.0 : (u - 0.5) * 2.0;
-        const eased = localT * localT * (3 - 2 * localT);
-        const z = forward
-          ? THREE.MathUtils.lerp(v.zStart, v.zEnd, eased)
-          : THREE.MathUtils.lerp(v.zEnd, v.zStart, eased);
-        v.group.position.set(v.x, 0.04, z);
-        const movingPlusZ = forward ? v.zEnd > v.zStart : v.zStart > v.zEnd;
-        v.group.rotation.y = movingPlusZ ? 0 : Math.PI;
-      } else {
-        // Continuous curbside drop-off loop with smooth ~2.5s passenger stop right at terminal entrance!
-        const stopFrac = Math.min(0.85, Math.max(0.15, (v.stopZ - v.zStart) / (v.zEnd - v.zStart)));
-        const pauseSpan = 0.14; // ~2.8s stop
-        let zNorm: number;
-        if (u < stopFrac - pauseSpan * 0.5) {
-          const t = u / (stopFrac - pauseSpan * 0.5);
-          zNorm = stopFrac * (t * (2 - t)); // smooth deceleration into curb stop
-        } else if (u < stopFrac + pauseSpan * 0.5) {
-          zNorm = stopFrac; // paused cleanly at terminal curb / crosswalk!
-        } else {
-          const t = (u - (stopFrac + pauseSpan * 0.5)) / (1 - (stopFrac + pauseSpan * 0.5));
-          zNorm = stopFrac + (1 - stopFrac) * (t * t); // smooth acceleration away!
-        }
-        const z = THREE.MathUtils.lerp(v.zStart, v.zEnd, zNorm);
-        v.group.position.set(v.x, 0.04, z);
-        v.group.rotation.y = v.zEnd >= v.zStart ? 0 : Math.PI;
-      }
-    }
-
-    // Waving Twin-Wand High-Vis Aircraft Marshallers!
-    for (let i = 0; i < this.marshallers.length; i++) {
-      const m = this.marshallers[i];
-      const wave = Math.sin(elapsed * 5.2 + m.phase);
-      m.leftArm.rotation.z = -2.15 + wave * 0.62;
-      m.rightArm.rotation.z = 2.15 - wave * 0.62;
-    }
-
-    // Miniature Walking Ground Crew & Crosswalk Passengers (gentle stride bob + turnaround!)
-    for (let i = 0; i < this.walkers.length; i++) {
-      const w = this.walkers[i];
-      const cyc = (elapsed * w.speed + w.phase) % 2.0;
-      const forward = cyc < 1.0;
-      const t = forward ? cyc : 2.0 - cyc;
-      const wx = THREE.MathUtils.lerp(w.x0, w.x1, t);
-      const wz = THREE.MathUtils.lerp(w.z0, w.z1, t);
-      const bob = Math.abs(Math.sin(elapsed * 9.5 + w.phase * 10)) * 0.075;
-      w.group.position.set(wx, 0.02 + bob, wz);
-      const dx = forward ? w.x1 - w.x0 : w.x0 - w.x1;
-      const dz = forward ? w.z1 - w.z0 : w.z0 - w.z1;
-      w.group.rotation.y = Math.atan2(dx, dz);
-    }
-
-    // Regional living landmark animations (London Eye wheel, St. Lawrence river barge, Tokyo Bay bridge cars, Blue Lagoon steam!)
-    if (this.londonEyeWheel && this.lhrGroup.visible) {
-      this.londonEyeWheel.rotation.z = -elapsed * 0.14;
-    }
-    if (this.stLawrenceBarge && this.yulGroup.visible) {
-      const bz = -94.0 + ((elapsed * 2.2) % 108.0);
-      this.stLawrenceBarge.position.z = bz;
-    }
-    if (this.hndGroup.visible && this.bridgeCars.length === 2) {
-      this.bridgeCars[0].position.x = 28.0 + ((elapsed * 4.2) % 25.0);
-      this.bridgeCars[1].position.x = 53.0 - ((elapsed * 3.6 + 9.0) % 25.0);
-    }
-    if (this.kefGroup.visible && this.lagoonSteamSprites.length > 0) {
-      for (let i = 0; i < this.lagoonSteamSprites.length; i++) {
-        const s = this.lagoonSteamSprites[i];
-        const t = (elapsed * 0.22 + s.phase) % 1.0;
-        s.sprite.position.set(s.baseX + Math.sin(elapsed * 0.7 + i) * 1.1, 0.6 + t * 5.8, s.baseZ);
-        const sc = 4.2 + t * 5.5;
-        s.sprite.scale.set(sc, sc, 1);
-        (s.sprite.material as THREE.SpriteMaterial).opacity = Math.sin(t * Math.PI) * 0.42;
-      }
-    }
-
-    // Rabbit strobes chase INTO runway threshold (-Z)
-    const rabbitPhase = (elapsed * 4.5) % this.rabbitSprites.length;
+    const rabbitPhase = (elapsed * 5.2) % this.rabbitSprites.length;
     for (let i = 0; i < this.rabbitSprites.length; i++) {
       const dist = Math.abs(i - rabbitPhase);
-      const pulse = Math.max(0.28, 1.0 - dist * 0.65);
+      const pulse = Math.max(0.26, 1.0 - dist * 0.65);
       const sp = this.rabbitSprites[i];
       (sp.material as THREE.SpriteMaterial).opacity = pulse;
-      const sc = 0.95 + pulse * 0.75;
+      const sc = 0.98 + pulse * 0.8;
       sp.scale.set(sc, sc, 1);
     }
 
-    // Animated wet tarmac puddle raindrop ripples (active strictly in 'rain' & 'storm' weather!)
     if (this.rippleInst) {
       const showRipples = this.currentWeather === 'rain' || this.currentWeather === 'storm';
       this.rippleInst.visible = showRipples;
@@ -3701,25 +2735,18 @@ export class WorldEnvironment {
       }
     }
 
-    // 5. Aurora curtains (KEF)
-    if (this.auroraGroup.visible) {
-      for (const mat of this.auroraMaterials) {
-        mat.uniforms.uTime.value = elapsed;
-      }
-    }
-
-    // 6. Subtle Nocturnal Cloud Wisps moving strictly +Z (forward flight!)
+    // 6. Drifting 3D Nocturnal Cloud Puffs (+Z forward flight!)
     const cloudSpeed = 5.4 * this.flightSpeed;
     for (let i = 0; i < this.clouds.length; i++) {
       const c = this.clouds[i];
       if (!c.sprite.visible) continue;
       c.z += cloudSpeed * c.speedMul * safeDt;
-      if (c.z > 20) c.z = -140;
+      if (c.z > 25) c.z = -185;
       c.sprite.position.set(c.baseX + this.currentWind * 0.4, c.baseY, c.z);
       this.cloudMaterials[i].color.lerp(this.targetAtmosphere.cloudTint, colorLerp);
     }
 
-    // 7. Traffic Aircraft
+    // 7. Approach Glideslope Traffic Aircraft (cleared by Radio!)
     for (const plane of this.trafficPool) {
       if (plane.active) {
         const bobY = Math.sin(elapsed * 2.1 + plane.basePhase) * 0.14;
@@ -3762,13 +2789,12 @@ export class WorldEnvironment {
       : (this.currentWind !== 0 ? this.currentWind * 2.8 : -1.1);
     const rainSpdMul = isStorm ? 1.52 : 1.0;
     const rainDriftZ = this.externalView ? (this.isLobby ? 2.0 : 6.2 * this.flightSpeed) : 24.0 * this.flightSpeed;
-    // Span BOTH the high approaching airliner (y=0, z=0) AND the entire museum diorama below (runwayY, runwayZ)!
     const minY = this.externalView ? this.currentRunwayY - 0.5 : -4.0;
-    const maxY = this.externalView ? Math.max(12.0, this.currentRunwayY + 26.0) : 14.0;
-    const minZ = this.externalView ? this.currentRunwayZ - 48.0 : -44.0;
-    const maxZ = this.externalView ? 14.0 : -2.2;
-    const minX = this.externalView ? -32.0 : -18.0;
-    const maxX = this.externalView ? 36.0 : 18.0;
+    const maxY = this.externalView ? Math.max(14.0, this.currentRunwayY + 30.0) : 14.0;
+    const minZ = this.externalView ? this.currentRunwayZ - 58.0 : -44.0;
+    const maxZ = this.externalView ? 18.0 : -2.2;
+    const minX = this.externalView ? -40.0 : -18.0;
+    const maxX = this.externalView ? 44.0 : 18.0;
 
     if (this.rainLines.visible) {
       for (let i = 0; i < this.rainCount; i++) {
@@ -3795,7 +2821,7 @@ export class WorldEnvironment {
       this.rainGeo.attributes.position.needsUpdate = true;
     }
 
-    // 9. Backlit Swirling Snowflakes (lush snowfall in 'snow' weather; zero snow in 'clear'/'rain'/'storm'/'fog'!)
+    // 9. Backlit Swirling Snowflakes (active strictly in 'snow' weather!)
     const targetSnowOpacity = this.currentWeather === 'snow' ? 0.92 : 0.0;
     this.snowMat.opacity = THREE.MathUtils.lerp(this.snowMat.opacity, targetSnowOpacity, safeDt * 3.8);
     this.snowPoints.visible = this.snowMat.opacity > 0.025;
@@ -3822,6 +2848,8 @@ export class WorldEnvironment {
 
   public dispose(): void {
     this.disposed = true;
+    this.regionalWorlds.dispose();
+    this.airportTraffic.dispose();
     for (const g of this.geometries) g.dispose();
     for (const m of this.materials) m.dispose();
   }

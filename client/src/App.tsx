@@ -5,7 +5,7 @@ import {
   getLandingChecklist,
   getTutorialRecommendation,
 } from '../../shared/ai';
-import { DEFAULT_SCENARIO_ID, pickRandomWeather } from '../../shared/airports';
+import { pickRandomWeather } from '../../shared/airports';
 import { getLegalPlacements } from '../../shared/engine';
 import type {
   ClientGameState,
@@ -31,6 +31,7 @@ import type { CameraPreset, HoverSlotInfo, QualityPreset } from './three/Cockpit
 
 const QUALITY_STORAGE_KEY = 'skyteam_quality_preset_v1';
 const TUTORIAL_COMPLETED_KEY = 'skyteam_tutorial_completed';
+const LOBBY_DEFAULT_SCENARIO_ID = 'hnd';
 const WEATHER_CYCLE_ORDER: readonly WeatherType[] = ['clear', 'rain', 'storm', 'snow', 'fog'];
 
 function loadSavedQuality(): QualityPreset | null {
@@ -50,11 +51,11 @@ export const App: React.FC = () => {
   const [muted, setMuted] = useState<boolean>(() => soundEngine.isMuted());
   const [showRules, setShowRules] = useState<boolean>(false);
 
-  const [previewScenarioId, setPreviewScenarioId] = useState<string>(DEFAULT_SCENARIO_ID);
+  const [previewScenarioId, setPreviewScenarioId] = useState<string>(LOBBY_DEFAULT_SCENARIO_ID);
   const [previewWeather, setPreviewWeather] = useState<WeatherType>(() =>
-    pickRandomWeather(DEFAULT_SCENARIO_ID)
+    pickRandomWeather(LOBBY_DEFAULT_SCENARIO_ID)
   );
-  // Start Lobby in hero 'external' museum rainy-night diorama showcase; auto-switch to 'cockpit' on launch
+  // Start Lobby in hero 'external' 3D showcase over Flagship HND; auto-switch to 'cockpit' on launch
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('external');
   const [qualityPreset, setQualityPreset] = useState<QualityPreset | null>(loadSavedQuality);
   const [perfInfo, setPerfInfo] = useState<PerfInfo | null>(null);

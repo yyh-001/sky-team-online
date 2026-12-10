@@ -160,6 +160,10 @@ export class CockpitTextureBank {
   private readonly diceFaceCache = new Map<string, THREE.CanvasTexture>();
   private readonly brassPlaqueCache = new Map<string, THREE.CanvasTexture>();
   private readonly terminalSignCache = new Map<string, THREE.CanvasTexture>();
+  private readonly runwayCache = new Map<string, THREE.CanvasTexture>();
+  private readonly holdSignCache = new Map<string, THREE.CanvasTexture>();
+  private readonly regionalTerrainCache = new Map<string, THREE.CanvasTexture>();
+  private runwayAsphaltImage: HTMLImageElement | null = null;
 
   // Dynamic glass avionics canvases
   public readonly pfdTexture: THREE.CanvasTexture;
@@ -747,6 +751,7 @@ export class CockpitTextureBank {
       `${baseUrl}textures/runway-asphalt.png`,
       (img) => {
         if (this.disposed) return;
+        this.runwayAsphaltImage = img;
         enqueueWork(() => {
           if (this.disposed) return;
           const w = 512;
@@ -754,8 +759,17 @@ export class CockpitTextureBank {
           const [canvas, ctx] = makeCanvas(w, h);
           ctx.drawImage(img, 0, 0, w, w);
           ctx.drawImage(img, 0, w, w, w);
-          this.drawRunwayMarkings(ctx, w, h, false);
+          this.drawRunwayMarkings(ctx, w, h, '24L', false);
           this.upgradeTextureImage(this.runwayMap, canvas);
+
+          // Upgrade every cached per-airport ICAO runway texture with real asphalt grain too!
+          for (const [desig, tex] of this.runwayCache.entries()) {
+            const [rc, rctx] = makeCanvas(w, h);
+            rctx.drawImage(img, 0, 0, w, w);
+            rctx.drawImage(img, 0, w, w, w);
+            this.drawRunwayMarkings(rctx, w, h, desig, false);
+            this.upgradeTextureImage(tex, rc);
+          }
 
           // Lightweight 256x512 tarmac bump derivation (4x fewer pixels)
           const bw = 256;
@@ -868,51 +882,353 @@ export class CockpitTextureBank {
     ctx: CanvasRenderingContext2D,
     w: number,
     h: number,
+    designator = '24L',
     includeSyntheticSkid = true
   ): void {
-    // Subtle dark rubber touchdown zone wear (only needed for procedural fallback)
-    if (includeSyntheticSkid) {
-      const skidGrad = ctx.createLinearGradient(0, h * 0.52, 0, h * 0.85);
-      skidGrad.addColorStop(0, 'rgba(6, 8, 12, 0)');
-      skidGrad.addColorStop(0.5, 'rgba(6, 8, 12, 0.42)');
-      skidGrad.addColorStop(1, 'rgba(6, 8, 12, 0)');
-      ctx.fillStyle = skidGrad;
-      ctx.fillRect(w * 0.32, h * 0.52, w * 0.36, h * 0.33);
-    }
+    // Realistic dark rubber touchdown skid wear concentrated around aiming point & TDZ
+    const skidGrad = ctx.createLinearGradient(0, h * 0.36, 0, h * 0.72);
+    skidGrad.addColorStop(0, 'rgba(4, 6, 10, 0)');
+    skidGrad.addColorStop(0.35, includeSyntheticSkid ? 'rgba(4, 6, 10, 0.56)' : 'rgba(4, 6, 10, 0.38)');
+    skidGrad.addColorStop(0.7, includeSyntheticSkid ? 'rgba(4, 6, 10, 0.44)' : 'rgba(4, 6, 10, 0.28)');
+    skidGrad.addColorStop(1, 'rgba(4, 6, 10, 0)');
+    ctx.fillStyle = skidGrad;
+    ctx.fillRect(w * 0.28, h * 0.36, w * 0.44, h * 0.36);
 
-    // Edge stripes
-    ctx.fillStyle = 'rgba(241, 245, 249, 0.86)';
-    ctx.fillRect(28, 0, 12, h);
-    ctx.fillRect(w - 40, 0, 12, h);
+    // Subtle dual main-gear tire track streaks inside skid zone
+    ctx.fillStyle = 'rgba(4, 6, 10, 0.22)';
+    ctx.fillRect(w * 0.37, h * 0.42, 34, h * 0.24);
+    ctx.fillRect(w * 0.63 - 34, h * 0.42, 34, h * 0.24);
 
-    // Piano-key threshold markings near approach end
-    ctx.fillStyle = 'rgba(248, 250, 252, 0.9)';
-    const keyCount = 8;
-    const keyW = 24;
-    const keyH = 104;
-    const startY = h - 132;
-    for (let i = 0; i < keyCount; i++) {
-      const sideOffset = i < 4 ? 62 + i * 40 : w - 62 - keyW - (7 - i) * 40;
-      ctx.fillRect(sideOffset, startY, keyW, keyH);
-    }
-
-    // Aiming point blocks
-    ctx.fillRect(110, h - 355, 56, 130);
-    ctx.fillRect(w - 166, h - 355, 56, 130);
-
-    // Centerline white dashes
-    for (let y = 36; y < h - 180; y += 110) {
-      ctx.fillRect(w / 2 - 8, y, 16, 62);
-    }
-
-    // Runway number "24"
+    // 1. ICAO Yellow Blast Pad / Stopway Chevrons (`>>>`) before approach threshold (bottom of texture = +Z approach end!)
+    const blastTop = h - 78;
     ctx.save();
-    ctx.fillStyle = 'rgba(248, 250, 252, 0.86)';
-    ctx.font = '800 72px "Segoe UI", sans-serif';
+    ctx.beginPath();
+    ctx.rect(24, blastTop, w - 48, h - blastTop);
+    ctx.clip();
+    ctx.strokeStyle = 'rgba(250, 204, 21, 0.88)';
+    ctx.lineWidth = 14;
+    for (let cy = blastTop + 14; cy < h + 80; cy += 42) {
+      ctx.beginPath();
+      ctx.moveTo(40, cy + 56);
+      ctx.lineTo(w / 2, cy - 22);
+      ctx.lineTo(w - 40, cy + 56);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Threshold cross-bar separating yellow stopway from active runway
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.92)';
+    ctx.fillRect(26, blastTop - 8, w - 52, 8);
+
+    // 2. Crisp ICAO White Side Edge Stripes (from far end down to threshold bar)
+    ctx.fillStyle = 'rgba(241, 245, 249, 0.88)';
+    ctx.fillRect(26, 0, 11, blastTop);
+    ctx.fillRect(w - 37, 0, 11, blastTop);
+
+    // 3. 8-Stripe ICAO Piano-Key Threshold Markings (approach end + subtle far departure end)
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.93)';
+    const keyW = 22;
+    const keyH = 86;
+    const threshY = blastTop - keyH - 12;
+    for (let i = 0; i < 8; i++) {
+      const sideX = i < 4 ? 56 + i * 38 : w - 56 - keyW - (7 - i) * 38;
+      ctx.fillRect(sideX, threshY, keyW, keyH);
+      // Far end piano keys
+      ctx.fillRect(sideX, 16, keyW, 54);
+    }
+
+    // 4. Crisp Authentic ICAO Runway Designator (`24L`, `27R`, `34R`, `19R`, `01`, `15`, etc.)
+    ctx.save();
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.94)';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('24', w / 2, h - 175);
+    const hasLetter = /[LRC]$/.test(designator);
+    const digits = hasLetter ? designator.slice(0, -1) : designator;
+    const letter = hasLetter ? designator.slice(-1) : '';
+    ctx.save();
+    ctx.translate(w / 2, threshY - (hasLetter ? 68 : 54));
+    ctx.scale(0.84, 1.18); // tall authentic ICAO pavement numeral proportion
+    ctx.font = '900 72px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText(digits, 0, 0);
     ctx.restore();
+    if (letter) {
+      ctx.save();
+      ctx.translate(w / 2, threshY - 22);
+      ctx.scale(0.95, 1.05);
+      ctx.font = '900 38px "Segoe UI", system-ui, sans-serif';
+      ctx.fillText(letter, 0, 0);
+      ctx.restore();
+    }
+    ctx.restore();
+
+    // 5. ICAO Paired Touchdown Zone Bars (3-bar -> Aiming Point Blocks -> 2-bar -> 1-bar!)
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.9)';
+    // First TDZ 3-bar pair (just past numbers)
+    const tdz1Y = threshY - 166;
+    for (let b = 0; b < 3; b++) {
+      ctx.fillRect(80 + b * 24, tdz1Y, 14, 52);
+      ctx.fillRect(w - 94 - b * 24, tdz1Y, 14, 52);
+    }
+    // Wide Aiming Point Blocks (1000ft marker)
+    const aimY = threshY - 300;
+    ctx.fillRect(88, aimY, 54, 108);
+    ctx.fillRect(w - 142, aimY, 54, 108);
+    // Second TDZ 2-bar pair
+    const tdz2Y = aimY - 82;
+    for (let b = 0; b < 2; b++) {
+      ctx.fillRect(92 + b * 26, tdz2Y, 15, 50);
+      ctx.fillRect(w - 107 - b * 26, tdz2Y, 15, 50);
+    }
+    // Third TDZ 1-bar pair
+    const tdz3Y = tdz2Y - 86;
+    ctx.fillRect(104, tdz3Y, 16, 48);
+    ctx.fillRect(w - 120, tdz3Y, 16, 48);
+
+    // 6. Crisp Dashed White ICAO Centerline (stops cleanly above numbers & far piano keys)
+    for (let y = 92; y < threshY - 120; y += 92) {
+      ctx.fillRect(w / 2 - 7, y, 14, 52);
+    }
+  }
+
+  /**
+   * Returns a cached per-airport ICAO Annex 14 runway texture with authentic designator
+   * (`24L`, `27R`, `34R`, `19R`, `01`, `15`, plus secondary `27L`, `19L`, `05`, `10`), blast chevrons,
+   * 8-stripe piano keys, paired TDZ bars, aiming blocks & rubber touchdown skid marks!
+   */
+  public getRunwayTexture(designator: string): THREE.CanvasTexture {
+    const cached = this.runwayCache.get(designator);
+    if (cached) return cached;
+
+    const w = 512;
+    const h = 1024;
+    const [canvas, ctx] = makeCanvas(w, h);
+
+    if (this.runwayAsphaltImage) {
+      ctx.drawImage(this.runwayAsphaltImage, 0, 0, w, w);
+      ctx.drawImage(this.runwayAsphaltImage, 0, w, w, w);
+      this.drawRunwayMarkings(ctx, w, h, designator, false);
+    } else {
+      ctx.fillStyle = '#181c24';
+      ctx.fillRect(0, 0, w, h);
+      let seed = 4242 + designator.charCodeAt(0) * 13;
+      const rand = () => {
+        seed = (seed * 16807) % 2147483647;
+        return (seed - 1) / 2147483646;
+      };
+      for (let i = 0; i < 3800; i++) {
+        const x = rand() * w;
+        const y = rand() * h;
+        const shade = Math.floor(18 + rand() * 24);
+        ctx.fillStyle = `rgb(${shade}, ${shade + 2}, ${shade + 6})`;
+        ctx.fillRect(x, y, 3, 3);
+      }
+      this.drawRunwayMarkings(ctx, w, h, designator, true);
+    }
+
+    const tex = this.registerTexture(new THREE.CanvasTexture(canvas), true);
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    this.runwayCache.set(designator, tex);
+    return tex;
+  }
+
+  /**
+   * Illuminated ICAO Mandatory Runway Holding-Position Sign (`24L | A1`) — red white-text runway box + yellow black-text taxiway box.
+   */
+  public getHoldSignTexture(rwyNum: string, twyCode = 'A1'): THREE.CanvasTexture {
+    const key = `${rwyNum}_${twyCode}`;
+    const cached = this.holdSignCache.get(key);
+    if (cached) return cached;
+
+    const w = 256;
+    const h = 96;
+    const [canvas, ctx] = makeCanvas(w, h);
+
+    // Left red ICAO mandatory instruction half
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(0, 0, 152, h);
+    ctx.strokeStyle = '#f8fafc';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(4, 4, 144, h - 8);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 50px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(rwyNum, 76, h / 2 + 2);
+
+    // Right yellow/black ICAO taxiway location half
+    ctx.fillStyle = '#111827';
+    ctx.fillRect(152, 0, w - 152, h);
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(156, 4, w - 160, h - 8);
+    ctx.fillStyle = '#facc15';
+    ctx.font = '900 46px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText(twyCode, 152 + (w - 152) / 2, h / 2 + 2);
+
+    const tex = this.registerTexture(new THREE.CanvasTexture(canvas), true);
+    this.holdSignCache.set(key, tex);
+    return tex;
+  }
+
+  /**
+   * Rich seamlessly-tiled miniature diorama outer terrain texture per real-world biome (eliminates flat solid-color ground!).
+   */
+  public getRegionalTerrainTexture(
+    style: 'snow' | 'park' | 'bay' | 'volcanic' | 'valley'
+  ): THREE.CanvasTexture {
+    const cached = this.regionalTerrainCache.get(style);
+    if (cached) return cached;
+
+    const size = 512;
+    const [canvas, ctx] = makeCanvas(size, size);
+    let seed = style.charCodeAt(0) * 1009 + style.charCodeAt(1) * 37;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    if (style === 'snow') {
+      // Crisp Canadian / Nordic snow blanket with wind-sculpted drifts & subtle cold blue shadow pockets
+      ctx.fillStyle = '#8faac6';
+      ctx.fillRect(0, 0, size, size);
+      for (let i = 0; i < 140; i++) {
+        const x = rand() * size;
+        const y = rand() * size;
+        const rx = 28 + rand() * 72;
+        const ry = 14 + rand() * 34;
+        const bright = rand() > 0.42;
+        const g = ctx.createRadialGradient(x, y, 4, x, y, rx);
+        g.addColorStop(0, bright ? 'rgba(235, 246, 255, 0.42)' : 'rgba(54, 78, 108, 0.34)');
+        g.addColorStop(1, 'rgba(143, 170, 198, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.ellipse(x, y, rx, ry, (rand() - 0.5) * 0.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Subtle plowed snowy perimeter road lanes & frost grain
+      ctx.strokeStyle = 'rgba(42, 58, 82, 0.25)';
+      ctx.lineWidth = 4;
+      for (let r = 80; r < size; r += 168) {
+        ctx.beginPath();
+        ctx.moveTo(0, r);
+        ctx.bezierCurveTo(size * 0.33, r + 14, size * 0.66, r - 12, size, r);
+        ctx.stroke();
+      }
+      for (let i = 0; i < 3200; i++) {
+        ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.16)' : 'rgba(45,66,94,0.12)';
+        ctx.fillRect(rand() * size, rand() * size, 2, 2);
+      }
+    } else if (style === 'park') {
+      // Rainy English countryside / Heathrow green meadow turf + hedged pasture mosaics + damp country tracks
+      ctx.fillStyle = '#183024';
+      ctx.fillRect(0, 0, size, size);
+      for (let i = 0; i < 95; i++) {
+        const x = rand() * size;
+        const y = rand() * size;
+        const rw = 36 + rand() * 88;
+        const rh = 24 + rand() * 68;
+        ctx.fillStyle = rand() > 0.5 ? 'rgba(34, 72, 48, 0.38)' : 'rgba(14, 34, 24, 0.42)';
+        ctx.beginPath();
+        ctx.ellipse(x, y, rw, rh, rand() * Math.PI, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Subtle organic English hedgerow field borders
+      ctx.strokeStyle = 'rgba(10, 26, 18, 0.48)';
+      ctx.lineWidth = 5;
+      for (let p = 64; p < size; p += 128) {
+        ctx.beginPath();
+        ctx.moveTo(p, 0);
+        ctx.lineTo(p + (rand() - 0.5) * 26, size);
+        ctx.stroke();
+      }
+      for (let i = 0; i < 3600; i++) {
+        ctx.fillStyle = rand() > 0.5 ? 'rgba(64, 118, 74, 0.16)' : 'rgba(8, 18, 12, 0.22)';
+        ctx.fillRect(rand() * size, rand() * size, 2, 2);
+      }
+    } else if (style === 'bay') {
+      // Shimmering deep nocturnal Tokyo Bay ocean wave ripples
+      ctx.fillStyle = '#07223e';
+      ctx.fillRect(0, 0, size, size);
+      for (let y = 0; y < size; y += 6) {
+        for (let x = 0; x < size; x += 28) {
+          const ox = (y % 12) * 1.4;
+          const bright = rand() > 0.45;
+          ctx.fillStyle = bright ? 'rgba(56, 148, 212, 0.22)' : 'rgba(4, 16, 34, 0.32)';
+          ctx.fillRect((x + ox) % size, y, 14 + rand() * 14, 2.2);
+        }
+      }
+    } else if (style === 'volcanic') {
+      // Icelandic treeless volcanic basalt lava crust dusted with windswept snow veins & tundra lichen
+      ctx.fillStyle = '#1b242e';
+      ctx.fillRect(0, 0, size, size);
+      for (let i = 0; i < 160; i++) {
+        const x = rand() * size;
+        const y = rand() * size;
+        const r = 14 + rand() * 44;
+        const roll = rand();
+        ctx.fillStyle =
+          roll < 0.32
+            ? 'rgba(186, 224, 242, 0.28)' // windblown snow drift patches
+            : roll < 0.65
+              ? 'rgba(16, 22, 30, 0.52)' // jagged dark basalt
+              : 'rgba(44, 62, 68, 0.34)'; // arctic lichen / wet stone
+        ctx.beginPath();
+        ctx.ellipse(x, y, r * 1.3, r * 0.72, rand() * Math.PI, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Basalt lava fracture cracks
+      ctx.strokeStyle = 'rgba(7, 12, 18, 0.52)';
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 48; i++) {
+        let px = rand() * size;
+        let py = rand() * size;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        for (let s = 0; s < 5; s++) {
+          px += (rand() - 0.5) * 44;
+          py += (rand() - 0.5) * 44;
+          ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      }
+    } else {
+      // Himalayan Paro valley floor: terraced rice paddies, warm alpine earth, stone walls & pine needles
+      ctx.fillStyle = '#483529';
+      ctx.fillRect(0, 0, size, size);
+      for (let i = 0; i < 110; i++) {
+        const x = rand() * size;
+        const y = rand() * size;
+        const rx = 24 + rand() * 68;
+        const ry = 14 + rand() * 38;
+        const roll = rand();
+        ctx.fillStyle =
+          roll < 0.42
+            ? 'rgba(52, 76, 48, 0.42)' // alpine valley terraces
+            : roll < 0.76
+              ? 'rgba(116, 78, 54, 0.36)' // warm Himalayan ochre soil
+              : 'rgba(38, 28, 24, 0.42)'; // rocky valley gravel
+        ctx.beginPath();
+        ctx.ellipse(x, y, rx, ry, (rand() - 0.5) * 0.7, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Subtle curved agricultural terrace contour ridges
+      ctx.strokeStyle = 'rgba(218, 180, 128, 0.16)';
+      ctx.lineWidth = 2.5;
+      for (let y = 24; y < size; y += 36) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.bezierCurveTo(size * 0.35, y + 12, size * 0.65, y - 10, size, y);
+        ctx.stroke();
+      }
+    }
+
+    const tex = this.registerTexture(new THREE.CanvasTexture(canvas), true);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(style === 'bay' ? 8 : 5, style === 'bay' ? 9 : 6);
+    this.regionalTerrainCache.set(style, tex);
+    return tex;
   }
 
   private createRunwayTexture(): { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
@@ -2365,7 +2681,7 @@ export class CockpitTextureBank {
       yul: { main: '•  YUL  ·  MONTRÉAL-TRUDEAU INT\'L  —  RWY 24L  •', sub: 'SKY TEAM MINIATURE DIORAMA  ·  MIDNIGHT RAIN APPROACH' },
       lhr: { main: '•  LHR  ·  LONDON HEATHROW T5  —  RWY 27R  •', sub: 'SKY TEAM MINIATURE DIORAMA  ·  THAMES TWILIGHT DRIZZLE' },
       hnd: { main: '•  HND  ·  TOKYO HANEDA INT\'L  —  RWY 34R  •', sub: '東京羽田国際空港  ·  RAINY BAY NIGHT APPROACH' },
-      osl: { main: '•  OSL  ·  OSLO GARDERMOEN  —  RWY 01L  •', sub: 'SKY TEAM MINIATURE DIORAMA  ·  NORDIC SLEET APPROACH' },
+      osl: { main: '•  OSL  ·  OSLO GARDERMOEN  —  RWY 19R  •', sub: 'SKY TEAM MINIATURE DIORAMA  ·  NORDIC SLEET APPROACH' },
       kef: { main: '•  KEF  ·  KEFLAVÍK ARCTIC INT\'L  —  RWY 01  •', sub: 'SKY TEAM MINIATURE DIORAMA  ·  AURORA ICE APPROACH' },
       pbh: { main: '•  PBH  ·  PARO HIMALAYAN VALLEY  —  RWY 15  •', sub: 'SKY TEAM MINIATURE DIORAMA  ·  MOUNTAIN MIST APPROACH' },
     };
@@ -2499,6 +2815,9 @@ export class CockpitTextureBank {
     this.diceFaceCache.clear();
     this.brassPlaqueCache.clear();
     this.terminalSignCache.clear();
+    this.runwayCache.clear();
+    this.holdSignCache.clear();
+    this.regionalTerrainCache.clear();
     this.skyLoadedListeners.length = 0;
     this.skinLoadedListeners.length = 0;
   }
