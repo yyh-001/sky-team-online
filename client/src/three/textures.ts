@@ -124,6 +124,9 @@ export class CockpitTextureBank {
   public readonly glowSpriteMap: THREE.CanvasTexture;
   public readonly steamSpriteMap: THREE.CanvasTexture;
   public readonly hazardStripeMap: THREE.CanvasTexture;
+  public readonly skylineFacadeMap: THREE.CanvasTexture;
+  public readonly airportConcreteMap: THREE.CanvasTexture;
+  public readonly creviceAoMap: THREE.CanvasTexture;
 
   private disposed = false;
 
@@ -171,6 +174,9 @@ export class CockpitTextureBank {
     this.glowSpriteMap = this.createGlowSpriteTexture();
     this.steamSpriteMap = this.createSteamSpriteTexture();
     this.hazardStripeMap = this.createHazardStripeTexture();
+    this.skylineFacadeMap = this.createSkylineFacadeTexture();
+    this.airportConcreteMap = this.createAirportConcreteTexture();
+    this.creviceAoMap = this.createCreviceAoTexture();
 
     // Seamlessly upgrade procedural fallbacks with Nano Banana 3 PBR albedo maps + luminance-derived bump/roughness
     this.loadNanoPBRTextures();
@@ -329,7 +335,7 @@ export class CockpitTextureBank {
         emissive: new THREE.Color(
           variant === 'pilot' ? '#075985' : variant === 'copilot' ? '#9a3412' : '#0f172a'
         ),
-        emissiveIntensity: isHidden ? 0.2 : 0.16,
+        emissiveIntensity: isHidden ? 0.12 : 0.08,
       });
     });
   }
@@ -640,8 +646,10 @@ export class CockpitTextureBank {
       );
     };
 
+    const baseUrl = import.meta.env.BASE_URL || '/';
+
     applySurface(
-      '/textures/cockpit-metal.png',
+      `${baseUrl}textures/cockpit-metal.png`,
       this.brushedMetalMap,
       this.brushedMetalBump,
       this.brushedMetalRoughness,
@@ -650,7 +658,7 @@ export class CockpitTextureBank {
       true
     );
     applySurface(
-      '/textures/glareshield-leather.png',
+      `${baseUrl}textures/glareshield-leather.png`,
       this.glareshieldLeatherMap,
       this.glareshieldLeatherBump,
       this.glareshieldLeatherRoughness,
@@ -659,7 +667,7 @@ export class CockpitTextureBank {
       false
     );
     applySurface(
-      '/textures/cockpit-bulkhead.png',
+      `${baseUrl}textures/cockpit-bulkhead.png`,
       this.bulkheadMap,
       this.bulkheadBump,
       this.bulkheadRoughness,
@@ -670,7 +678,7 @@ export class CockpitTextureBank {
 
     // Runway asphalt: tile real PBR asphalt + composite markings & derive fast 256x512 bump on its own rAF slice
     loader.load(
-      '/textures/runway-asphalt.png',
+      `${baseUrl}textures/runway-asphalt.png`,
       (img) => {
         if (this.disposed) return;
         enqueueWork(() => {
@@ -710,6 +718,24 @@ export class CockpitTextureBank {
         // Keep procedural runway texture fallback silently
       }
     );
+
+    // Upgrade skyline skyscrapers & airport structures with Nano Banana 3 architectural PBR maps (instant procedural fallback!)
+    const loadDirectAlbedo = (url: string, targetTex: THREE.CanvasTexture) => {
+      loader.load(
+        url,
+        (img) => {
+          if (this.disposed) return;
+          (targetTex as unknown as { image: HTMLImageElement }).image = img;
+          targetTex.needsUpdate = true;
+        },
+        undefined,
+        () => {
+          // Keep procedural architectural facade fallback silently
+        }
+      );
+    };
+    loadDirectAlbedo(`${baseUrl}textures/city-facade.png`, this.skylineFacadeMap);
+    loadDirectAlbedo(`${baseUrl}textures/airport-concrete.png`, this.airportConcreteMap);
   }
 
   private drawRunwayMarkings(
@@ -878,7 +904,130 @@ export class CockpitTextureBank {
   }
 
   /**
-   * Generates a crisp backlit cockpit section label plate texture.
+   * High-detail dusk architectural skyscraper facade (curtain-wall steel mullions, varied lit office windows, mechanical floors).
+   */
+  private createSkylineFacadeTexture(): THREE.CanvasTexture {
+    const w = 256;
+    const h = 512;
+    const [canvas, ctx] = makeCanvas(w, h);
+
+    // Dark architectural glass & charcoal concrete spandrel base
+    const baseGrad = ctx.createLinearGradient(0, 0, 0, h);
+    baseGrad.addColorStop(0, '#18212f');
+    baseGrad.addColorStop(0.65, '#121925');
+    baseGrad.addColorStop(1, '#0b1019');
+    ctx.fillStyle = baseGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    let seed = 8841;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    // Vertical structural mullions
+    ctx.fillStyle = '#0a0f17';
+    for (let x = 0; x < w; x += 16) {
+      ctx.fillRect(x, 0, 3, h);
+    }
+
+    // Horizontal floor spandrels & varied lit office bays (realistic non-uniform dusk occupancy)
+    for (let row = 0; row < 32; row++) {
+      const y = row * 16;
+      const isMechFloor = row === 1 || row === 14 || row === 27;
+      ctx.fillStyle = '#0a0f17';
+      ctx.fillRect(0, y, w, 5);
+
+      if (isMechFloor) continue;
+      const floorLitBias = rand() * 0.55;
+      for (let col = 0; col < 16; col++) {
+        const x = col * 16 + 3;
+        const r = rand();
+        if (r < 0.22 + floorLitBias * 0.45) {
+          // Warm office tungsten, neutral white, or cool monitor glow
+          const tone = rand();
+          ctx.fillStyle =
+            tone < 0.52
+              ? `rgba(251, 211, 141, ${0.42 + rand() * 0.45})`
+              : tone < 0.82
+                ? `rgba(226, 236, 248, ${0.32 + rand() * 0.38})`
+                : `rgba(147, 197, 253, ${0.28 + rand() * 0.35})`;
+          ctx.fillRect(x + 1, y + 6, 11, 9);
+        } else {
+          // Dark reflective twilight window pane
+          ctx.fillStyle = 'rgba(46, 62, 86, 0.32)';
+          ctx.fillRect(x + 1, y + 6, 11, 9);
+        }
+      }
+    }
+
+    const tex = this.registerTexture(new THREE.CanvasTexture(canvas), true);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    return tex;
+  }
+
+  /**
+   * Weathered precast concrete & corrugated steel facade for ATC tower, terminals, and hangars.
+   */
+  private createAirportConcreteTexture(): THREE.CanvasTexture {
+    const size = 256;
+    const [canvas, ctx] = makeCanvas(size, size);
+    ctx.fillStyle = '#384352';
+    ctx.fillRect(0, 0, size, size);
+
+    let seed = 3119;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    // Subtle vertical weathering streaks & panel blocks
+    for (let i = 0; i < 650; i++) {
+      const x = rand() * size;
+      const y = rand() * size;
+      const v = Math.floor(46 + rand() * 28);
+      ctx.fillStyle = `rgba(${v}, ${v + 8}, ${v + 18}, 0.35)`;
+      ctx.fillRect(x, y, 2 + rand() * 5, 6 + rand() * 24);
+    }
+
+    // Architectural expansion seams & fasteners
+    ctx.strokeStyle = 'rgba(12, 18, 28, 0.55)';
+    ctx.lineWidth = 2;
+    for (let p = 0; p < size; p += 32) {
+      ctx.beginPath();
+      ctx.moveTo(0, p);
+      ctx.lineTo(size, p);
+      ctx.moveTo(p, 0);
+      ctx.lineTo(p, size);
+      ctx.stroke();
+    }
+
+    const tex = this.registerTexture(new THREE.CanvasTexture(canvas), true);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(2, 2);
+    return tex;
+  }
+
+  /**
+   * Soft contact ambient occlusion decal texture grounding bezels, throttles, mugs, and sockets.
+   */
+  private createCreviceAoTexture(): THREE.CanvasTexture {
+    const size = 128;
+    const [canvas, ctx] = makeCanvas(size, size);
+    const grad = ctx.createRadialGradient(64, 64, 14, 64, 64, 62);
+    grad.addColorStop(0, 'rgba(2, 5, 10, 0.72)');
+    grad.addColorStop(0.58, 'rgba(2, 5, 10, 0.38)');
+    grad.addColorStop(1, 'rgba(2, 5, 10, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+    return this.registerTexture(new THREE.CanvasTexture(canvas), false);
+  }
+
+  /**
+   * Generates a restrained, authentic Airbus/Boeing silk-screened cockpit section label plate
+   * (matte dark slate panel + baked bevel shadow + crisp bone-white stencil typography — zero neon glow).
    */
   public createLabelPlateTexture(
     title: string,
@@ -889,42 +1038,45 @@ export class CockpitTextureBank {
   ): THREE.CanvasTexture {
     const [canvas, ctx] = makeCanvas(width, height);
 
-    ctx.fillStyle = '#0b1220';
+    // Matte anodized slate backing matching surrounding aerospace metal
+    const bg = ctx.createLinearGradient(0, 0, 0, height);
+    bg.addColorStop(0, '#161e2a');
+    bg.addColorStop(1, '#101620');
+    ctx.fillStyle = bg;
     ctx.fillRect(0, 0, width, height);
 
-    // Subtle metallic bezel border
-    drawRoundedRect(ctx, 4, 4, width - 8, height - 8, 12);
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
-    ctx.lineWidth = 3;
+    // Subtle recessed chamfer bezel
+    drawRoundedRect(ctx, 3, 3, width - 6, height - 6, 6);
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+    ctx.lineWidth = 2;
     ctx.stroke();
 
-    // Glowing accent bar on left & bottom
+    // Restrained machined color tab on left edge
     ctx.fillStyle = accentHex;
-    ctx.fillRect(14, 18, 8, height - 36);
+    ctx.globalAlpha = 0.85;
+    ctx.fillRect(14, 20, 6, height - 40);
+    ctx.globalAlpha = 1.0;
 
-    ctx.save();
-    ctx.shadowColor = accentHex;
-    ctx.shadowBlur = 10;
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = '800 40px "Segoe UI", system-ui, sans-serif';
+    // Crisp off-white aviation silkscreen stencil text (zero toy neon blur!)
+    ctx.fillStyle = '#e5e8ec';
+    ctx.font = '800 38px "Segoe UI", system-ui, sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(title, 36, subtitle ? height * 0.39 : height * 0.52);
-    ctx.restore();
+    ctx.fillText(title, 34, subtitle ? height * 0.39 : height * 0.52);
 
     if (subtitle) {
-      ctx.fillStyle = accentHex;
-      ctx.font = '700 24px "Consolas", "Segoe UI", monospace';
+      ctx.fillStyle = '#9aa8ba';
+      ctx.font = '700 22px "Consolas", "Segoe UI", monospace';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(subtitle, 36, height * 0.76);
+      ctx.fillText(subtitle, 34, height * 0.76);
     }
 
     return this.registerTexture(new THREE.CanvasTexture(canvas), true);
   }
 
   /**
-   * Generates a crisp recessed socket floor legend showing allowed die values & role icon.
+   * Generates a realistic machined recessed die socket well with baked inner AO bevel & crisp silkscreen legend.
    */
   public createSocketFloorTexture(
     topLabel: string,
@@ -935,63 +1087,70 @@ export class CockpitTextureBank {
     const size = 256;
     const [canvas, ctx] = makeCanvas(size, size);
 
-    ctx.fillStyle = '#070b14';
+    // Deep anodized recessed metal cavity with baked inner crevice ambient occlusion
+    ctx.fillStyle = '#0c1118';
     ctx.fillRect(0, 0, size, size);
 
-    // Subtle recessed grid lines
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.12)';
+    const aoTop = ctx.createLinearGradient(0, 0, 0, 34);
+    aoTop.addColorStop(0, 'rgba(0, 0, 0, 0.85)');
+    aoTop.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = aoTop;
+    ctx.fillRect(0, 0, size, 34);
+
+    const aoLeft = ctx.createLinearGradient(0, 0, 30, 0);
+    aoLeft.addColorStop(0, 'rgba(0, 0, 0, 0.75)');
+    aoLeft.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = aoLeft;
+    ctx.fillRect(0, 0, 30, size);
+
+    // Subtle machined crosshair engraving
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.1)';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(size / 2, 20);
-    ctx.lineTo(size / 2, size - 20);
-    ctx.moveTo(20, size / 2);
-    ctx.lineTo(size - 20, size / 2);
+    ctx.moveTo(size / 2, 24);
+    ctx.lineTo(size / 2, size - 24);
+    ctx.moveTo(24, size / 2);
+    ctx.lineTo(size - 24, size / 2);
     ctx.stroke();
 
-    // Inner corner brackets
-    const b = 34;
-    const m = 20;
+    // Restrained thin alignment corner ticks
+    const b = 26;
+    const m = 22;
     ctx.strokeStyle = accentHex;
-    ctx.lineWidth = mandatory ? 7 : 5;
+    ctx.globalAlpha = mandatory ? 0.75 : 0.48;
+    ctx.lineWidth = mandatory ? 4.5 : 3.5;
     ctx.beginPath();
-    // TL
     ctx.moveTo(m, m + b);
     ctx.lineTo(m, m);
     ctx.lineTo(m + b, m);
-    // TR
     ctx.moveTo(size - m - b, m);
     ctx.lineTo(size - m, m);
     ctx.lineTo(size - m, m + b);
-    // BL
     ctx.moveTo(m, size - m - b);
     ctx.lineTo(m, size - m);
     ctx.lineTo(m + b, size - m);
-    // BR
     ctx.moveTo(size - m - b, size - m);
     ctx.lineTo(size - m, size - m);
     ctx.lineTo(size - m, size - m - b);
     ctx.stroke();
+    ctx.globalAlpha = 1.0;
 
-    // Top micro-tag
-    ctx.fillStyle = accentHex;
-    ctx.font = '800 28px "Consolas", "Segoe UI", sans-serif';
+    // Top stencil micro-label
+    ctx.fillStyle = '#9aa8ba';
+    ctx.font = '700 26px "Consolas", "Segoe UI", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(topLabel, size / 2, 56);
 
-    // Center requirement value (big and ultra-readable!)
-    ctx.save();
-    ctx.shadowColor = accentHex;
-    ctx.shadowBlur = 12;
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = '800 66px "Consolas", "Segoe UI", sans-serif';
+    // Center silkscreen requirement value (clean crisp aerospace bone-white — zero toy glow!)
+    ctx.fillStyle = '#e5e9ef';
+    ctx.font = '800 62px "Consolas", "Segoe UI", sans-serif';
     ctx.fillText(centerHint, size / 2, size * 0.56);
-    ctx.restore();
 
     if (mandatory) {
-      ctx.fillStyle = '#fbbf24';
-      ctx.font = '800 22px "Segoe UI", sans-serif';
-      ctx.fillText('REQUIRED · 必放', size / 2, size - 36);
+      ctx.fillStyle = '#d97706';
+      ctx.font = '800 21px "Segoe UI", sans-serif';
+      ctx.fillText('REQUIRED · 必放', size / 2, size - 34);
     }
 
     return this.registerTexture(new THREE.CanvasTexture(canvas), true);

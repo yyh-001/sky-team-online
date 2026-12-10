@@ -4,10 +4,15 @@ import {
   Bot,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Circle,
   ClipboardCheck,
+  Compass,
   GraduationCap,
+  Plane,
+  RotateCcw,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -18,6 +23,76 @@ import type {
   Role,
   TutorialRecommendation,
 } from '../../../shared/types';
+import type { CameraPreset } from '../three/CockpitScene';
+
+export type TutorialHighlightArea =
+  | 'flight_strip'
+  | 'axis'
+  | 'engines'
+  | 'radio'
+  | 'gear_flaps_brakes'
+  | 'coffee_reroll';
+
+export interface TourStation {
+  area: TutorialHighlightArea;
+  shortLabel: string;
+  titleZh: string;
+  bodyZh: string;
+  tipZh: string;
+  showExternalCta?: boolean;
+}
+
+export const TOUR_STATIONS: readonly TourStation[] = [
+  {
+    area: 'flight_strip',
+    shortLabel: '高度进近',
+    titleZh: '顶部航电屏 & 窗外跑道（高度与进近）',
+    bodyZh:
+      '整局一共 7 个回合，客机从 6000ft 逐回合下降到 0ft。上方雷达和窗外跑道实时显示离机场的距离，必须在第 6 回合结束前刚好飞到跑道格——既不能提前飞过头，也不能高度归零还没到！',
+    tipZh: '观察顶部中央航电条，可随时点击展开完整航道格子雷达。',
+  },
+  {
+    area: 'axis',
+    shortLabel: '机翼轴线',
+    titleZh: '中间姿态球 & 机翼轴线（每回合必放！）',
+    bodyZh:
+      '每回合机长（蓝）和副驾（橙）必须各放 1 颗骰子到轴线槽。倾斜公式 = 副驾点数 − 机长点数；只要机身倾斜达到 ±3 就会立刻失速侧翻坠毁！最后一回合落地时必须拉平回 0°。',
+    tipZh: '尽量放居中或配合对方点数，留好倾斜余量应对突发状况。',
+  },
+  {
+    area: 'engines',
+    shortLabel: '双发推力',
+    titleZh: '双发油门推杆 & 气动刻度（每回合必放！）',
+    bodyZh:
+      '双方每回合还必须各放 1 颗到引擎槽，两点数相加对照 2~12 刻度决定前进格数：≤ 蓝标进 0 格、蓝橙之间进 1 格、> 橙标进 2 格。最后一回合 0ft 接地时，总推力必须 ≤ 红色刹车线才刹得住！',
+    tipZh: '中前期放起落架与襟翼能持续右推减速线，让控速越来越轻松。',
+  },
+  {
+    area: 'radio',
+    shortLabel: '无线电',
+    titleZh: '左上/右上无线电（清空航道防撞机）',
+    bodyZh:
+      '把点数 N 放入无线电槽，即可通知塔台清掉从当前位置往后数第 N 格（当前格 = 1、前方第 1 格 = 2…）里的 1 架客机。只要前进撞进有飞机的格子就会发生空中相撞！',
+    tipZh: '机长有 1 个蓝无线电槽，副机长有 2 个橙无线电槽。',
+  },
+  {
+    area: 'gear_flaps_brakes',
+    shortLabel: '起落襟翼',
+    titleZh: '起落架（左蓝）· 襟翼（右橙）· 刹车（左下红）',
+    bodyZh:
+      '落地前 3 个起落架和 4 个襟翼必须全部展开——每打开一个，就会把蓝/橙速度线往右推 1 格帮飞机减速！刹车需按 2 → 4 → 6 严格顺序预热，决定终局最大允许接地速度。',
+    tipZh: '想看真机机翼襟翼与起落架实时收放？试试下方切到机外第三人称视角！',
+    showExternalCta: true,
+  },
+  {
+    area: 'coffee_reroll',
+    shortLabel: '咖啡重掷',
+    titleZh: '咖啡槽 & 重掷按钮（逆天改命工具）',
+    bodyZh:
+      '多余的烂点数可放进咖啡槽攒杯（最多 3 杯），随时消耗 1 杯让任意骰子 +1 或 -1；点黄色重掷按钮可让双方重摇未放置的骰子。记住核心铁律：每回合掷骰前可聊天商量，掷骰后立即进入无线电静默！',
+    tipZh: '全部 6 个核心仪表已熟悉完毕，点击下方按钮立即开启实战带飞！',
+  },
+] as const;
 
 export type TutorialConceptId =
   | 'strategy_silence'
@@ -39,12 +114,19 @@ const CONCEPTS: Array<{ id: TutorialConceptId; label: string }> = [
 interface TutorialCoachProps {
   state: ClientGameState;
   yourRole: Role;
+  tourActive: boolean;
+  tourStep: number;
+  cameraPreset: CameraPreset;
   recommendation: TutorialRecommendation | null;
   checklist: LandingChecklistItem[];
   partnerNarration: string | null;
   learnedConcepts: Set<TutorialConceptId>;
   selectedDieId: string | null;
   coffeeDelta: number;
+  onTourStepChange: (step: number) => void;
+  onCompleteTour: () => void;
+  onReopenTour: () => void;
+  onChangeCameraPreset: (preset: CameraPreset) => void;
   onApplyRecommendation: (dieId: string, coffeeDelta: number) => void;
   onDismissTutorial: () => void;
 }
@@ -52,12 +134,19 @@ interface TutorialCoachProps {
 export const TutorialCoach: React.FC<TutorialCoachProps> = ({
   state,
   yourRole,
+  tourActive,
+  tourStep,
+  cameraPreset,
   recommendation,
   checklist,
   partnerNarration,
   learnedConcepts,
   selectedDieId,
   coffeeDelta,
+  onTourStepChange,
+  onCompleteTour,
+  onReopenTour,
+  onChangeCameraPreset,
   onApplyRecommendation,
   onDismissTutorial,
 }) => {
@@ -71,6 +160,13 @@ export const TutorialCoach: React.FC<TutorialCoachProps> = ({
     }
   }, [state.round]);
 
+  // Expand card automatically whenever the 6-station tour is opened
+  useEffect(() => {
+    if (tourActive) {
+      setMinimized(false);
+    }
+  }, [tourActive]);
+
   const isMyTurn = state.phase === 'placement' && state.currentTurn === yourRole;
   const doneCount = checklist.filter((c) => c.done).length;
   const learnedCount = learnedConcepts.size;
@@ -83,7 +179,10 @@ export const TutorialCoach: React.FC<TutorialCoachProps> = ({
   if (minimized) {
     return (
       <div className="tutorial-coach-anchor" style={{ width: 'auto' }}>
-        <div className="tutorial-coach-card" style={{ padding: '5px 9px', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <div
+          className="tutorial-coach-card"
+          style={{ padding: '5px 9px', flexDirection: 'row', alignItems: 'center', gap: 8 }}
+        >
           <span className="coach-title-tag">
             <GraduationCap size={13} /> 教官带飞 ({learnedCount}/6)
           </span>
@@ -107,6 +206,130 @@ export const TutorialCoach: React.FC<TutorialCoachProps> = ({
     );
   }
 
+  // ==================== MODE 1: 6-STATION COCKPIT INSTRUMENT WALKTHROUGH ====================
+  if (tourActive) {
+    const safeStep = Math.max(0, Math.min(TOUR_STATIONS.length - 1, tourStep));
+    const station = TOUR_STATIONS[safeStep];
+    const isLast = safeStep === TOUR_STATIONS.length - 1;
+    const isExternal = cameraPreset === 'external';
+
+    const handleAdvanceStep = (nextStep: number) => {
+      if (cameraPreset === 'external') {
+        onChangeCameraPreset('cockpit');
+      }
+      onTourStepChange(nextStep);
+    };
+
+    const handleFinishTour = () => {
+      if (cameraPreset === 'external') {
+        onChangeCameraPreset('cockpit');
+      }
+      onCompleteTour();
+    };
+
+    return (
+      <aside
+        className="tutorial-coach-anchor tour-coach-anchor"
+        aria-label="驾驶舱仪表导览"
+        data-testid="tutorial-tour"
+      >
+        <div className="tutorial-coach-card">
+          <div className="coach-head">
+            <span className="coach-title-tag">
+              <Compass size={14} /> 驾驶舱仪表导览
+              <span className="mono" style={{ color: '#fef08a', fontWeight: 800 }}>
+                {safeStep + 1}/{TOUR_STATIONS.length}
+              </span>
+            </span>
+            <button
+              type="button"
+              className="btn btn-xs btn-ghost"
+              style={{ padding: '2px 6px' }}
+              onClick={handleFinishTour}
+              data-testid="tour-skip-btn"
+            >
+              跳过导览直接开飞
+            </button>
+          </div>
+
+          {/* 6 clickable station tabs */}
+          <div className="tour-step-pills" role="tablist" aria-label="导览步骤">
+            {TOUR_STATIONS.map((st, idx) => (
+              <button
+                key={st.area}
+                type="button"
+                className={`tour-step-pill ${
+                  idx === safeStep ? 'active' : idx < safeStep ? 'visited' : ''
+                }`}
+                onClick={() => handleAdvanceStep(idx)}
+                title={`${idx + 1}. ${st.titleZh}`}
+              >
+                {idx + 1}.{st.shortLabel}
+              </button>
+            ))}
+          </div>
+
+          <div className="coach-step-title" data-testid="tour-station-title">
+            <span>{station.titleZh}</span>
+          </div>
+
+          <p className="coach-reason" data-testid="tour-station-body">
+            {station.bodyZh}
+          </p>
+
+          <div className="coach-rule-tip">{station.tipZh}</div>
+
+          {station.showExternalCta && (
+            <button
+              type="button"
+              className={`btn btn-xs ${isExternal ? 'btn-pilot' : 'btn-copilot'} tour-external-cta`}
+              onClick={() => onChangeCameraPreset(isExternal ? 'cockpit' : 'external')}
+              data-testid="tour-external-btn"
+            >
+              <Plane size={13} />
+              {isExternal ? '返回驾驶舱继续导览' : '✈️ 切到机外看真机（观察起落架与襟翼）'}
+            </button>
+          )}
+
+          <div className="tour-nav-row">
+            <button
+              type="button"
+              className="btn btn-xs btn-ghost"
+              disabled={safeStep === 0}
+              onClick={() => handleAdvanceStep(safeStep - 1)}
+              data-testid="tour-prev-btn"
+            >
+              <ChevronLeft size={13} /> 上一步
+            </button>
+
+            {isLast ? (
+              <button
+                type="button"
+                className="btn btn-xs btn-emerald ready-highlight-pulse"
+                style={{ padding: '5px 11px' }}
+                onClick={handleFinishTour}
+                data-testid="tour-complete-btn"
+              >
+                <Sparkles size={12} /> 完成导览 · 开始实战带飞！
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-xs btn-emerald"
+                style={{ padding: '5px 12px' }}
+                onClick={() => handleAdvanceStep(safeStep + 1)}
+                data-testid="tour-next-btn"
+              >
+                下一步 ({safeStep + 2}/6) <ChevronRight size={13} />
+              </button>
+            )}
+          </div>
+        </div>
+      </aside>
+    );
+  }
+
+  // ==================== MODE 2: LIVE STEP-BY-STEP FLIGHT INSTRUCTOR ====================
   return (
     <aside
       className="tutorial-coach-anchor"
@@ -126,6 +349,16 @@ export const TutorialCoach: React.FC<TutorialCoachProps> = ({
             <button
               type="button"
               className="btn btn-xs btn-ghost"
+              style={{ padding: '2px 6px' }}
+              onClick={onReopenTour}
+              title="重新查看 6 站驾驶舱仪表导览"
+              data-testid="reopen-tour-btn"
+            >
+              <RotateCcw size={11} /> 仪表导览
+            </button>
+            <button
+              type="button"
+              className="btn btn-xs btn-ghost"
               style={{ padding: '2px 5px' }}
               onClick={() => setMinimized(true)}
               title="折叠教学卡片"
@@ -139,7 +372,7 @@ export const TutorialCoach: React.FC<TutorialCoachProps> = ({
               onClick={onDismissTutorial}
               data-testid="tutorial-dismiss-btn"
             >
-              关闭教学
+              关闭
             </button>
           </div>
         </div>

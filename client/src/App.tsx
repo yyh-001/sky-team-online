@@ -20,7 +20,11 @@ import { CockpitScreen } from './components/CockpitScreen';
 import { CockpitViewport, type PerfInfo } from './components/CockpitViewport';
 import { LobbyScreen } from './components/LobbyScreen';
 import { RulesModal } from './components/Modals';
-import type { TutorialConceptId } from './components/TutorialCoach';
+import {
+  TOUR_STATIONS,
+  type TutorialConceptId,
+  type TutorialHighlightArea,
+} from './components/TutorialCoach';
 import { useGameSocket } from './hooks/useGameSocket';
 import type { CameraPreset, HoverSlotInfo, QualityPreset } from './three/CockpitScene';
 
@@ -54,6 +58,9 @@ export const App: React.FC = () => {
 
   // Interactive Flight School Tutorial state (Solo AI only)
   const [tutorialMode, setTutorialMode] = useState<boolean>(false);
+  const [tourActive, setTourActive] = useState<boolean>(false);
+  const [tourStep, setTourStep] = useState<number>(0);
+  const [tourCompletedInSession, setTourCompletedInSession] = useState<boolean>(false);
   const [partnerNarration, setPartnerNarration] = useState<string | null>(null);
   const [learnedConcepts, setLearnedConcepts] = useState<Set<TutorialConceptId>>(
     () => new Set()
@@ -192,23 +199,76 @@ export const App: React.FC = () => {
     }
   }, [gameState, tutorialMode]);
 
-  // Flight-sim keyboard shortcuts: 1/2/3 switch 3D camera presets, Esc deselects die
+  // Unlock Web Audio on first user interaction anywhere so sounds & ambience always play cleanly
   useEffect(() => {
-    if (!inCockpit) return;
+    const unlockOnce = () => {
+      soundEngine.unlock();
+    };
+    window.addEventListener('pointerdown', unlockOnce, { passive: true });
+    window.addEventListener('keydown', unlockOnce, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlockOnce);
+      window.removeEventListener('keydown', unlockOnce);
+      soundEngine.setAmbience({
+        active: false,
+        cameraPreset: 'cockpit',
+        altitude: 6000,
+        axis: 0,
+        speed: null,
+        wind: 0,
+      });
+    };
+  }, []);
+
+  // Sync continuous cabin / external twin-turbofan ambient bed with flight & camera state
+  useEffect(() => {
+    const ambienceActive = Boolean(
+      inCockpit && gameState && gameState.phase !== 'won' && gameState.phase !== 'lost'
+    );
+    soundEngine.setAmbience({
+      active: ambienceActive,
+      cameraPreset,
+      altitude: gameState?.altitude ?? 6000,
+      axis: gameState?.axis ?? 0,
+      speed: gameState?.lastSpeed ?? null,
+      wind: gameState?.currentWind ?? 0,
+    });
+  }, [
+    inCockpit,
+    gameState?.phase,
+    gameState?.altitude,
+    gameState?.axis,
+    gameState?.lastSpeed,
+    gameState?.currentWind,
+    cameraPreset,
+  ]);
+
+  const handleChangeCameraPreset = useCallback((preset: CameraPreset) => {
+    setCameraPreset((prev) => {
+      if (prev !== preset) {
+        soundEngine.playCameraSwitch(preset);
+      }
+      return preset;
+    });
+  }, []);
+
+  // Flight-sim keyboard shortcuts: 1/2/3/4 switch 3D camera presets, Esc deselects die
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (e.key === '1') setCameraPreset('cockpit');
-      else if (e.key === '2') setCameraPreset('console');
-      else if (e.key === '3') setCameraPreset('windshield');
-      else if (e.key === 'Escape') {
+      if (e.key === '1') handleChangeCameraPreset('cockpit');
+      else if (e.key === '2') handleChangeCameraPreset('console');
+      else if (e.key === '3') handleChangeCameraPreset('windshield');
+      else if (e.key === '4') handleChangeCameraPreset('external');
+      else if (e.key === 'Escape' && inCockpit) {
         setSelectedDieId(null);
         setCoffeeDelta(0);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [inCockpit]);
+  }, [inCockpit, handleChangeCameraPreset]);
 
   const selectedDie = useMemo(() => {
     if (!gameState || !yourRole || !selectedDieId) return null;
@@ -240,11 +300,17 @@ export const App: React.FC = () => {
     [legalPlacements]
   );
 
-  // Live tutorial recommendation (Solo AI tutorial mode + your turn only)
+  // Active 6-station Cockpit Instrument Tour highlight area
+  const tutorialHighlightArea: TutorialHighlightArea | null =
+    tutorialActive && tourActive
+      ? (TOUR_STATIONS[Math.max(0, Math.min(TOUR_STATIONS.length - 1, tourStep))]?.area ?? null)
+      : null;
+
+  // Live tutorial recommendation (Solo AI tutorial mode + post-tour + your turn only)
   const tutorialRecommendation = useMemo<TutorialRecommendation | null>(() => {
-    if (!tutorialActive || !gameState || !yourRole || !isMyTurn) return null;
+    if (!tutorialActive || tourActive || !gameState || !yourRole || !isMyTurn) return null;
     return getTutorialRecommendation(gameState, yourRole);
-  }, [tutorialActive, gameState, yourRole, isMyTurn]);
+  }, [tutorialActive, tourActive, gameState, yourRole, isMyTurn]);
 
   // Live 6-item Safe Landing Checklist (available in both Solo & 2P Online!)
   const landingChecklist = useMemo<LandingChecklistItem[]>(() => {
@@ -255,6 +321,8 @@ export const App: React.FC = () => {
   const handleStartTutorial = useCallback(
     (playerName: string) => {
       setTutorialMode(true);
+      setTourActive(!tourCompletedInSession);
+      setTourStep(0);
       setLearnedConcepts(new Set());
       setPartnerNarration(null);
       setPreviewScenarioId('yul');
@@ -266,8 +334,19 @@ export const App: React.FC = () => {
         autoStart: true,
       });
     },
-    [socket]
+    [socket, tourCompletedInSession]
   );
+
+  const handleCompleteTour = useCallback(() => {
+    setTourActive(false);
+    setTourCompletedInSession(true);
+  }, []);
+
+  const handleReopenTour = useCallback(() => {
+    setTourStep(0);
+    setTourActive(true);
+    setCameraPreset('cockpit');
+  }, []);
 
   const handleCreateRoom = useCallback(
     (args: {
@@ -331,9 +410,10 @@ export const App: React.FC = () => {
       if (!gameState || !yourRole || !isMyTurn) return;
       const target = gameState.dice[yourRole].find((d) => d.id === dieId && !d.used);
       if (!target) return;
-      soundEngine.playUiTick();
+      soundEngine.playDieSelect();
       setSelectedDieId((prev) => (prev === dieId ? null : dieId));
       setCoffeeDelta(0);
+      setCameraPreset((prev) => (prev === 'external' ? 'cockpit' : prev));
     },
     [gameState, yourRole, isMyTurn]
   );
@@ -343,8 +423,9 @@ export const App: React.FC = () => {
       if (!gameState || !yourRole || !isMyTurn) return;
       const target = gameState.dice[yourRole].find((d) => d.id === dieId && !d.used);
       if (!target) return;
-      soundEngine.playUiTick();
+      soundEngine.playDieSelect();
       setSelectedDieId(dieId);
+      setCameraPreset((prev) => (prev === 'external' ? 'cockpit' : prev));
       const clampedDelta =
         Math.abs(recCoffeeDelta) <= gameState.coffeeTokens &&
         target.value + recCoffeeDelta >= 1 &&
@@ -363,7 +444,7 @@ export const App: React.FC = () => {
       const nextVal = selectedDie.value + nextDelta;
       if (nextVal < 1 || nextVal > 6) return;
       if (Math.abs(nextDelta) > gameState.coffeeTokens) return;
-      soundEngine.playUiTick();
+      soundEngine.playCoffeeAdjust(step);
       setCoffeeDelta(nextDelta);
     },
     [gameState, selectedDie, isMyTurn, coffeeDelta]
@@ -417,6 +498,7 @@ export const App: React.FC = () => {
 
   const handleLeaveRoom = useCallback(() => {
     setTutorialMode(false);
+    setTourActive(false);
     setPartnerNarration(null);
     socket.leaveRoom();
   }, [socket]);
@@ -435,6 +517,7 @@ export const App: React.FC = () => {
         legalSlots={legalSlots}
         recommendedDieId={tutorialRecommendation?.dieId ?? null}
         recommendedSlotId={tutorialRecommendation?.slotId ?? null}
+        tutorialHighlightArea={tutorialHighlightArea}
         cameraPreset={cameraPreset}
         qualityPreset={qualityPreset}
         lastSoundCue={socket.lastSoundCue}
@@ -464,6 +547,7 @@ export const App: React.FC = () => {
       {inCockpit && gameState ? (
         <CockpitScreen
           state={gameState}
+          transportMode={socket.transportMode}
           selectedDieId={selectedDie?.id ?? null}
           coffeeDelta={coffeeDelta}
           legalPlacements={legalPlacements}
@@ -472,6 +556,8 @@ export const App: React.FC = () => {
           qualityPreset={activeQuality}
           perfInfo={perfInfo}
           tutorialActive={tutorialActive}
+          tourActive={tourActive}
+          tourStep={tourStep}
           tutorialRecommendation={tutorialRecommendation}
           landingChecklist={landingChecklist}
           partnerNarration={partnerNarration}
@@ -480,8 +566,11 @@ export const App: React.FC = () => {
           onSelectDie={handleSelectDie}
           onApplyRecommendation={handleApplyRecommendation}
           onAdjustCoffee={handleAdjustCoffee}
-          onChangeCameraPreset={setCameraPreset}
+          onChangeCameraPreset={handleChangeCameraPreset}
           onChangeQualityPreset={handleChangeQuality}
+          onTourStepChange={setTourStep}
+          onCompleteTour={handleCompleteTour}
+          onReopenTour={handleReopenTour}
           onToggleTutorial={handleToggleTutorial}
           onToggleMute={handleToggleMute}
           onOpenRules={() => setShowRules(true)}
@@ -495,9 +584,13 @@ export const App: React.FC = () => {
       ) : (
         <LobbyScreen
           status={socket.status}
+          statusDetailZh={socket.statusDetailZh}
+          transportMode={socket.transportMode}
           gameState={gameState}
           previewScenarioId={previewScenarioId}
           onPreviewScenarioChange={setPreviewScenarioId}
+          cameraPreset={cameraPreset}
+          onChangeCameraPreset={handleChangeCameraPreset}
           qualityPreset={activeQuality}
           perfInfo={perfInfo}
           onChangeQualityPreset={handleChangeQuality}

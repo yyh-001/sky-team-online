@@ -213,6 +213,19 @@ export class DiceManager {
     this.hoveredDieId = dieId;
   }
 
+  /** Returns live world position of a visible unplaced tray die (for 3D crew IK hover/pinch). */
+  public getDieWorldPos(dieId: string, outPos: THREE.Vector3): boolean {
+    for (const role of ['pilot', 'copilot'] as const) {
+      for (const rig of this.trayDice[role]) {
+        if (rig.visible && rig.dieId === dieId) {
+          outPos.copy(rig.currentPos);
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   public triggerRollAnimation(): void {
     (['pilot', 'copilot'] as const).forEach((role) => {
       this.trayDice[role].forEach((rig, idx) => {

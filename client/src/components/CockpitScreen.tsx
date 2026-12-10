@@ -50,6 +50,7 @@ import type {
   SlotId,
   TutorialRecommendation,
 } from '../../../shared/types';
+import { buildInviteUrl, type TransportMode } from '../net/p2pTransport';
 import type { CameraPreset, HoverSlotInfo, QualityPreset } from '../three/CockpitScene';
 import type { PerfInfo } from './CockpitViewport';
 import { DiceIcon } from './DiceIcon';
@@ -59,6 +60,7 @@ import { TutorialCoach, type TutorialConceptId } from './TutorialCoach';
 
 interface CockpitScreenProps {
   state: ClientGameState;
+  transportMode: TransportMode;
   selectedDieId: string | null;
   coffeeDelta: number;
   legalPlacements: LegalPlacement[];
@@ -67,6 +69,8 @@ interface CockpitScreenProps {
   qualityPreset: QualityPreset;
   perfInfo: PerfInfo | null;
   tutorialActive: boolean;
+  tourActive: boolean;
+  tourStep: number;
   tutorialRecommendation: TutorialRecommendation | null;
   landingChecklist: LandingChecklistItem[];
   partnerNarration: string | null;
@@ -77,6 +81,9 @@ interface CockpitScreenProps {
   onAdjustCoffee: (step: -1 | 1) => void;
   onChangeCameraPreset: (preset: CameraPreset) => void;
   onChangeQualityPreset: (preset: QualityPreset) => void;
+  onTourStepChange: (step: number) => void;
+  onCompleteTour: () => void;
+  onReopenTour: () => void;
   onToggleTutorial: () => void;
   onToggleMute: () => void;
   onOpenRules: () => void;
@@ -96,9 +103,10 @@ const QUICK_MACROS = [
 ];
 
 const CAMERA_PRESETS: Array<{ id: CameraPreset; label: string; title: string }> = [
-  { id: 'cockpit', label: '全景', title: '驾驶舱全景视角' },
-  { id: 'console', label: '仪表', title: '特写中控仪表与开关视角' },
-  { id: 'windshield', label: '舷窗', title: '前向舷窗进近视角' },
+  { id: 'cockpit', label: '全景', title: '驾驶舱全景视角 (快捷键 1)' },
+  { id: 'console', label: '仪表', title: '特写中控仪表与开关视角 (快捷键 2)' },
+  { id: 'windshield', label: '舷窗', title: '前向舷窗进近视角 (快捷键 3)' },
+  { id: 'external', label: '机外', title: '机外第三人称视角，拖动鼠标环绕观察 (快捷键 4)' },
 ];
 
 const QUALITY_PRESETS: Array<{ id: QualityPreset; label: string; title: string }> = [
@@ -192,6 +200,7 @@ function getSlotStatusHint(
 
 export const CockpitScreen: React.FC<CockpitScreenProps> = ({
   state,
+  transportMode,
   selectedDieId,
   coffeeDelta,
   legalPlacements,
@@ -200,6 +209,8 @@ export const CockpitScreen: React.FC<CockpitScreenProps> = ({
   qualityPreset,
   perfInfo,
   tutorialActive,
+  tourActive,
+  tourStep,
   tutorialRecommendation,
   landingChecklist,
   partnerNarration,
@@ -210,6 +221,9 @@ export const CockpitScreen: React.FC<CockpitScreenProps> = ({
   onAdjustCoffee,
   onChangeCameraPreset,
   onChangeQualityPreset,
+  onTourStepChange,
+  onCompleteTour,
+  onReopenTour,
   onToggleTutorial,
   onToggleMute,
   onOpenRules,
@@ -304,7 +318,7 @@ export const CockpitScreen: React.FC<CockpitScreenProps> = ({
   const hasUrgentChecklist = landingChecklist.some((item) => item.urgent && !item.done);
 
   const handleCopyInvite = async () => {
-    const url = `${window.location.origin}${window.location.pathname}?room=${state.roomCode}`;
+    const url = buildInviteUrl(state.roomCode);
     try {
       await navigator.clipboard.writeText(url);
       setCopiedInvite(true);
@@ -361,9 +375,13 @@ export const CockpitScreen: React.FC<CockpitScreenProps> = ({
             type="button"
             className="room-chip"
             onClick={handleCopyInvite}
-            title="点击复制联机邀请链接"
+            title={`点击复制联机邀请链接 (${transportMode === 'p2p' ? 'P2P WEBRTC' : 'ATC WS'})`}
             data-testid="header-room-code"
           >
+            <span
+              className={`led ${transportMode === 'p2p' ? 'led-blue' : 'led-green'}`}
+              style={{ width: 6, height: 6 }}
+            />
             <span>{state.roomCode}</span>
             {copiedInvite ? <Check size={11} color="#2dd473" /> : <Copy size={11} />}
           </button>
@@ -646,15 +664,42 @@ export const CockpitScreen: React.FC<CockpitScreenProps> = ({
         <TutorialCoach
           state={state}
           yourRole={yourRole}
+          tourActive={tourActive}
+          tourStep={tourStep}
+          cameraPreset={cameraPreset}
           recommendation={tutorialRecommendation}
           checklist={landingChecklist}
           partnerNarration={partnerNarration}
           learnedConcepts={learnedConcepts}
           selectedDieId={selectedDie?.id ?? null}
           coffeeDelta={coffeeDelta}
+          onTourStepChange={onTourStepChange}
+          onCompleteTour={onCompleteTour}
+          onReopenTour={onReopenTour}
+          onChangeCameraPreset={onChangeCameraPreset}
           onApplyRecommendation={onApplyRecommendation}
           onDismissTutorial={onToggleTutorial}
         />
+      )}
+
+      {/* Minimal Bottom-Center Hint Pill when in 3rd-Person External Airliner View */}
+      {cameraPreset === 'external' && (
+        <div className="external-cam-hint-anchor" data-testid="external-cam-hint">
+          <div className="external-cam-hint">
+            <Plane size={13} color="#38bdf8" />
+            <span>
+              机外第三人称视角 · 拖动鼠标环绕观察机身、起落架与襟翼 · 按 1 或点击骰子切回驾驶舱
+            </span>
+            <button
+              type="button"
+              className="btn btn-xs btn-pilot"
+              onClick={() => onChangeCameraPreset('cockpit')}
+              data-testid="return-cockpit-btn"
+            >
+              返回驾驶舱
+            </button>
+          </div>
+        </div>
       )}
 
       {/* 2. FLOATING 3D HOVER TOOLTIP */}
@@ -954,7 +999,7 @@ export const CockpitScreen: React.FC<CockpitScreenProps> = ({
                       <button
                         type="button"
                         className={`btn btn-xs ${myReady ? 'btn-ghost' : 'btn-emerald'} ${
-                          tutorialActive && !myReady ? 'ready-highlight-pulse' : ''
+                          tutorialActive && !tourActive && !myReady ? 'ready-highlight-pulse' : ''
                         }`}
                         disabled={myReady}
                         onClick={onReadyRoll}
@@ -1082,7 +1127,7 @@ export const CockpitScreen: React.FC<CockpitScreenProps> = ({
                 <button
                   type="button"
                   className={`btn btn-xs ${myReady ? 'btn-ghost' : 'btn-emerald'} ${
-                    tutorialActive && !myReady ? 'ready-highlight-pulse' : ''
+                    tutorialActive && !tourActive && !myReady ? 'ready-highlight-pulse' : ''
                   }`}
                   disabled={myReady}
                   onClick={onReadyRoll}

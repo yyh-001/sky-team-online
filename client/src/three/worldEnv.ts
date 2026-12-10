@@ -23,16 +23,17 @@ interface AirportAtmosphere {
 
 const ATMOSPHERES: Record<string, AirportAtmosphere> = {
   yul: {
-    topColor: new THREE.Color('#0c2348'),
-    midColor: new THREE.Color('#1d568f'),
-    horizonColor: new THREE.Color('#f4a97a'),
-    groundColor: new THREE.Color('#1d2e42'),
-    sunColor: new THREE.Color('#ffd6a5'),
-    sunDirection: new THREE.Vector3(-0.35, 0.16, -0.92).normalize(),
-    cloudTint: new THREE.Color('#ffe5d4'),
-    fogColor: new THREE.Color('#3b4e6b'),
-    terrainColor: new THREE.Color('#334a62'),
-    peakColor: new THREE.Color('#d7e6f5'),
+    // Crisp desaturated winter twilight (Rayleigh steel-indigo zenith -> slate mid -> muted rose-amber horizon)
+    topColor: new THREE.Color('#0a1526'),
+    midColor: new THREE.Color('#1d3550'),
+    horizonColor: new THREE.Color('#b68167'),
+    groundColor: new THREE.Color('#1a2636'),
+    sunColor: new THREE.Color('#e8c39b'),
+    sunDirection: new THREE.Vector3(-0.35, 0.14, -0.92).normalize(),
+    cloudTint: new THREE.Color('#d9c2b2'),
+    fogColor: new THREE.Color('#4a4a58'),
+    terrainColor: new THREE.Color('#28384a'),
+    peakColor: new THREE.Color('#cbd8e6'),
     waterMode: false,
     aurora: false,
     snowIntensity: 0.35,
@@ -41,14 +42,14 @@ const ATMOSPHERES: Record<string, AirportAtmosphere> = {
     cityGlow: true,
   },
   lhr: {
-    topColor: new THREE.Color('#161636'),
-    midColor: new THREE.Color('#44345c'),
-    horizonColor: new THREE.Color('#e08a58'),
-    groundColor: new THREE.Color('#171a26'),
-    sunColor: new THREE.Color('#ffb870'),
-    sunDirection: new THREE.Vector3(0.28, 0.12, -0.95).normalize(),
-    cloudTint: new THREE.Color('#e8c3b0'),
-    fogColor: new THREE.Color('#473b54'),
+    topColor: new THREE.Color('#0f1324'),
+    midColor: new THREE.Color('#2a2940'),
+    horizonColor: new THREE.Color('#a4735e'),
+    groundColor: new THREE.Color('#151822'),
+    sunColor: new THREE.Color('#dfb28b'),
+    sunDirection: new THREE.Vector3(0.28, 0.11, -0.95).normalize(),
+    cloudTint: new THREE.Color('#c8b0a4'),
+    fogColor: new THREE.Color('#3b3746'),
     terrainColor: new THREE.Color('#1e2430'),
     peakColor: new THREE.Color('#3a4254'),
     waterMode: false,
@@ -59,14 +60,14 @@ const ATMOSPHERES: Record<string, AirportAtmosphere> = {
     cityGlow: true,
   },
   hnd: {
-    topColor: new THREE.Color('#06122c'),
-    midColor: new THREE.Color('#13366d'),
-    horizonColor: new THREE.Color('#f2746b'),
-    groundColor: new THREE.Color('#09192e'),
-    sunColor: new THREE.Color('#ff9d78'),
+    topColor: new THREE.Color('#071022'),
+    midColor: new THREE.Color('#142a4d'),
+    horizonColor: new THREE.Color('#b46b67'),
+    groundColor: new THREE.Color('#0b1628'),
+    sunColor: new THREE.Color('#e3a28d'),
     sunDirection: new THREE.Vector3(-0.22, 0.1, -0.97).normalize(),
-    cloudTint: new THREE.Color('#ffc4b8'),
-    fogColor: new THREE.Color('#1e3254'),
+    cloudTint: new THREE.Color('#d2b0aa'),
+    fogColor: new THREE.Color('#2d3145'),
     terrainColor: new THREE.Color('#11243f'),
     peakColor: new THREE.Color('#dce8f7'),
     waterMode: true,
@@ -77,16 +78,16 @@ const ATMOSPHERES: Record<string, AirportAtmosphere> = {
     cityGlow: true,
   },
   osl: {
-    topColor: new THREE.Color('#081b33'),
-    midColor: new THREE.Color('#1d4b6e'),
-    horizonColor: new THREE.Color('#9cd1d9'),
-    groundColor: new THREE.Color('#112233'),
-    sunColor: new THREE.Color('#c8f0f7'),
-    sunDirection: new THREE.Vector3(0.42, 0.14, -0.89).normalize(),
-    cloudTint: new THREE.Color('#cfe8f5'),
-    fogColor: new THREE.Color('#27475e'),
-    terrainColor: new THREE.Color('#1a3044'),
-    peakColor: new THREE.Color('#dbeafe'),
+    topColor: new THREE.Color('#091524'),
+    midColor: new THREE.Color('#1a3952'),
+    horizonColor: new THREE.Color('#7ca3b0'),
+    groundColor: new THREE.Color('#11202e'),
+    sunColor: new THREE.Color('#b8dae6'),
+    sunDirection: new THREE.Vector3(0.42, 0.13, -0.89).normalize(),
+    cloudTint: new THREE.Color('#b6cedc'),
+    fogColor: new THREE.Color('#2b4252'),
+    terrainColor: new THREE.Color('#1a2c3d'),
+    peakColor: new THREE.Color('#d2e0ed'),
     waterMode: true,
     aurora: false,
     snowIntensity: 0.2,
@@ -95,16 +96,16 @@ const ATMOSPHERES: Record<string, AirportAtmosphere> = {
     cityGlow: false,
   },
   kef: {
-    topColor: new THREE.Color('#030a1a'),
-    midColor: new THREE.Color('#0c2740'),
-    horizonColor: new THREE.Color('#328f8b'),
-    groundColor: new THREE.Color('#0c1b29'),
+    topColor: new THREE.Color('#040a16'),
+    midColor: new THREE.Color('#0d2236'),
+    horizonColor: new THREE.Color('#2a6c6d'),
+    groundColor: new THREE.Color('#0b1724'),
     sunColor: new THREE.Color('#6ee7b7'),
-    sunDirection: new THREE.Vector3(-0.15, 0.25, -0.95).normalize(),
-    cloudTint: new THREE.Color('#8ecae6'),
-    fogColor: new THREE.Color('#113344'),
-    terrainColor: new THREE.Color('#1e384b'),
-    peakColor: new THREE.Color('#e0f2fe'),
+    sunDirection: new THREE.Vector3(-0.15, 0.24, -0.95).normalize(),
+    cloudTint: new THREE.Color('#7ba8be'),
+    fogColor: new THREE.Color('#16333d'),
+    terrainColor: new THREE.Color('#1a3040'),
+    peakColor: new THREE.Color('#d0e4f2'),
     waterMode: true,
     aurora: true,
     snowIntensity: 0.9,
@@ -113,16 +114,16 @@ const ATMOSPHERES: Record<string, AirportAtmosphere> = {
     cityGlow: false,
   },
   pbh: {
-    topColor: new THREE.Color('#0a2458'),
-    midColor: new THREE.Color('#2864a8'),
-    horizonColor: new THREE.Color('#f6b76b'),
-    groundColor: new THREE.Color('#24222b'),
-    sunColor: new THREE.Color('#ffe094'),
-    sunDirection: new THREE.Vector3(0.2, 0.22, -0.95).normalize(),
-    cloudTint: new THREE.Color('#ffecd1'),
-    fogColor: new THREE.Color('#4a5f80'),
-    terrainColor: new THREE.Color('#333e52'),
-    peakColor: new THREE.Color('#f8fafc'),
+    topColor: new THREE.Color('#0c1c3a'),
+    midColor: new THREE.Color('#224773'),
+    horizonColor: new THREE.Color('#c29467'),
+    groundColor: new THREE.Color('#20222a'),
+    sunColor: new THREE.Color('#e8caa0'),
+    sunDirection: new THREE.Vector3(0.2, 0.2, -0.95).normalize(),
+    cloudTint: new THREE.Color('#d9ccb8'),
+    fogColor: new THREE.Color('#4a5464'),
+    terrainColor: new THREE.Color('#2d3747'),
+    peakColor: new THREE.Color('#e2e8f0'),
     waterMode: false,
     aurora: false,
     snowIntensity: 0.25,
@@ -223,6 +224,7 @@ export class WorldEnvironment {
   private isIceMode = false;
   private isCrashed = false;
   private isWon = false;
+  private externalView = false;
   private emergencyTint = 0;
 
   constructor(private readonly textures: CockpitTextureBank) {
@@ -355,8 +357,9 @@ export class WorldEnvironment {
               }
 
               float cloudMask = smoothstep(0.45, 0.78, density);
-              vec3 cloudDark = mix(uTopColor * 0.72, uMidColor * 0.85, 0.55);
-              vec3 cloudBright = mix(uHorizonColor * 1.12, uSunColor * 1.32, 0.52);
+              // Dark moody self-shadowed cloud undersides vs warm sunlit rims (jimao-style contrast!)
+              vec3 cloudDark = mix(vec3(0.04, 0.06, 0.10), uTopColor * 0.52, 0.45);
+              vec3 cloudBright = mix(uHorizonColor * 1.05, uSunColor * 1.24, 0.55);
               vec3 cloudCol = mix(cloudDark, cloudBright, relief);
 
               // Sunlit rim along thin cloud gaps near sun
@@ -364,7 +367,7 @@ export class WorldEnvironment {
               cloudCol += uSunColor * rim * 0.85;
 
               float horizonFade = smoothstep(0.015, 0.14, h);
-              col = mix(col, cloudCol, cloudMask * horizonFade * 0.72);
+              col = mix(col, cloudCol, cloudMask * horizonFade * 0.78);
             }
 
             // Exponential aerial perspective haze hugging the horizon
@@ -439,11 +442,13 @@ export class WorldEnvironment {
 
     this.skylineMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#253145',
-        emissive: '#fbbf24',
-        emissiveIntensity: 0.24,
-        roughness: 0.65,
-        metalness: 0.35,
+        color: '#b8c4d4',
+        map: this.textures.skylineFacadeMap,
+        emissive: '#ffd89a',
+        emissiveMap: this.textures.skylineFacadeMap,
+        emissiveIntensity: 0.42,
+        roughness: 0.44,
+        metalness: 0.48,
       })
     );
 
@@ -795,12 +800,15 @@ export class WorldEnvironment {
   }
 
   private buildRunway(): void {
-    // Runway apron slab
+    // Runway apron slab (damp subtle dusk specular sheen catching sky IBL)
     const apronGeo = this.trackGeo(new THREE.PlaneGeometry(18, 86));
     const apronMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#11161f',
-        roughness: 0.95,
+        color: '#141a24',
+        bumpMap: this.textures.runwayBump,
+        bumpScale: 0.03,
+        roughness: 0.42,
+        metalness: 0.24,
       })
     );
     const apron = new THREE.Mesh(apronGeo, apronMat);
@@ -904,36 +912,47 @@ export class WorldEnvironment {
   ): void {
     const concreteMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#475569',
+        color: '#8a96a6',
+        map: this.textures.airportConcreteMap,
         roughness: 0.78,
-        metalness: 0.22,
-        emissive: '#1e293b',
-        emissiveIntensity: 0.28,
+        metalness: 0.18,
       })
     );
     const roofMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#64748b',
-        roughness: 0.55,
-        metalness: 0.45,
-        emissive: '#1e293b',
-        emissiveIntensity: 0.22,
+        color: '#6b7888',
+        map: this.textures.airportConcreteMap,
+        roughness: 0.56,
+        metalness: 0.46,
       })
     );
     const warmWindowMat = this.trackMat(
-      new THREE.MeshBasicMaterial({
-        color: '#fde68a',
+      new THREE.MeshStandardMaterial({
+        color: '#253042',
+        map: this.textures.skylineFacadeMap,
+        emissive: '#fbbf24',
+        emissiveMap: this.textures.skylineFacadeMap,
+        emissiveIntensity: 0.58,
+        roughness: 0.16,
+        metalness: 0.78,
       })
     );
     const cabGlassMat = this.trackMat(
-      new THREE.MeshBasicMaterial({
-        color: '#7dd3fc',
+      new THREE.MeshPhysicalMaterial({
+        color: '#0e2236',
+        emissive: '#38bdf8',
+        emissiveIntensity: 0.36,
+        roughness: 0.12,
+        metalness: 0.85,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.08,
       })
     );
     const taxiwayMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: '#1b222e',
-        roughness: 0.9,
+        roughness: 0.46,
+        metalness: 0.22,
       })
     );
 
@@ -1128,14 +1147,14 @@ export class WorldEnvironment {
       tailV.position.set(0, 0.24, 0.74);
       group.add(tailV);
 
-      // Port red / starboard green nav lights & crisp anti-collision strobe (balanced scale so aircraft stay sharp!)
-      const redNav = makeNavSprite('#ef4444', 0.58);
+      // Port red / starboard green pinpoint nav lights & crisp anti-collision strobe
+      const redNav = makeNavSprite('#ef4444', 0.38);
       redNav.position.set(-1.12, 0, -0.05);
-      const greenNav = makeNavSprite('#22c55e', 0.58);
+      const greenNav = makeNavSprite('#22c55e', 0.38);
       greenNav.position.set(1.12, 0, -0.05);
-      const tailBeacon = makeNavSprite('#ff3b30', 0.78);
+      const tailBeacon = makeNavSprite('#ff3b30', 0.52);
       tailBeacon.position.set(0, 0.46, 0.75);
-      const landingGlow = makeNavSprite('#fff7ed', 0.52);
+      const landingGlow = makeNavSprite('#fff7ed', 0.36);
       landingGlow.position.set(0, -0.1, 0.92);
 
       group.add(redNav, greenNav, tailBeacon, landingGlow);
@@ -1333,6 +1352,14 @@ export class WorldEnvironment {
     }
   }
 
+  public getFogColor(): THREE.Color {
+    return this.targetAtmosphere.fogColor;
+  }
+
+  public setExternalView(external: boolean): void {
+    this.externalView = external;
+  }
+
   public setFastMode(fast: boolean): void {
     this.skyUniforms.uFastMode.value = fast ? 1.0 : 0.0;
     // Keep 12 lush clouds even in fast mode so sky always feels full and atmospheric
@@ -1389,14 +1416,17 @@ export class WorldEnvironment {
       rMat.uniforms.uSunDir.value.lerp(this.targetAtmosphere.sunDirection, colorLerp).normalize();
     }
 
-    // 2. Smooth Aircraft Bank (exponential damping, outside world rolls opposite right-bank = +Z)
-    const gentleSway = this.isWon ? 0 : Math.sin(elapsed * 0.7) * 0.0065;
-    const crashRoll = this.isCrashed ? Math.sign(this.targetAxis || 1) * 0.42 : 0;
-    const desiredBank = (this.targetAxis * 12 * Math.PI) / 180 + gentleSway + crashRoll;
+    // 2. Smooth Aircraft Bank (interior cockpit rolls outside world; external 3rd-person view keeps horizon upright!)
+    const gentleSway = this.isWon || this.externalView ? 0 : Math.sin(elapsed * 0.7) * 0.0065;
+    const crashRoll = this.isCrashed && !this.externalView ? Math.sign(this.targetAxis || 1) * 0.42 : 0;
+    const desiredBank = this.externalView
+      ? 0
+      : (this.targetAxis * 12 * Math.PI) / 180 + gentleSway + crashRoll;
+    const desiredPitch = this.externalView ? 0 : this.targetPitchRad;
     const bankDamp = 1 - Math.exp(-safeDt / 0.26);
     const pitchDamp = 1 - Math.exp(-safeDt / 0.36);
     this.currentBankRad = THREE.MathUtils.lerp(this.currentBankRad, desiredBank, bankDamp);
-    this.currentPitchRad = THREE.MathUtils.lerp(this.currentPitchRad, this.targetPitchRad, pitchDamp);
+    this.currentPitchRad = THREE.MathUtils.lerp(this.currentPitchRad, desiredPitch, pitchDamp);
 
     this.bankGroup.rotation.z = this.currentBankRad;
     this.bankGroup.rotation.x = this.currentPitchRad;

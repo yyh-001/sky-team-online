@@ -8,6 +8,11 @@ import type {
   SoundCue,
 } from '../../../shared/types';
 import { soundEngine } from '../audio/soundEngine';
+import {
+  GameTransport,
+  type TransportMode,
+  type TransportStatus,
+} from '../net/p2pTransport';
 
 const SESSION_KEY = 'skyteam_session_v1';
 
@@ -16,9 +21,10 @@ interface SavedSession {
   reconnectToken: string;
   playerName: string;
   role: Role;
+  isP2PHost?: boolean;
 }
 
-export type ConnectionStatus = 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
+export type ConnectionStatus = TransportStatus;
 
 function loadSavedSession(): SavedSession | null {
   try {
@@ -51,11 +57,6 @@ function saveSession(session: SavedSession | null): void {
   }
 }
 
-function getWsUrl(): string {
-  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${protocol}//${window.location.host}/ws`;
-}
-
 export interface SoundCueEvent {
   cue: SoundCue;
   seq: number;
@@ -63,6 +64,8 @@ export interface SoundCueEvent {
 
 export interface UseGameSocketReturn {
   status: ConnectionStatus;
+  statusDetailZh: string;
+  transportMode: TransportMode;
   gameState: ClientGameState | null;
   lastSoundCue: SoundCueEvent | null;
   errorMessage: string | null;
@@ -94,19 +97,21 @@ export interface UseGameSocketReturn {
 
 export function useGameSocket(): UseGameSocketReturn {
   const [status, setStatus] = useState<ConnectionStatus>('connecting');
+  const [statusDetailZh, setStatusDetailZh] = useState<string>('正在探测塔台连接...');
+  const [transportMode, setTransportMode] = useState<TransportMode>(
+    import.meta.env.VITE_TRANSPORT === 'p2p' ? 'p2p' : 'ws'
+  );
   const [gameState, setGameState] = useState<ClientGameState | null>(null);
   const [lastSoundCue, setLastSoundCue] = useState<SoundCueEvent | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const cueSeqRef = useRef(0);
 
-  const wsRef = useRef<WebSocket | null>(null);
-  const queueRef = useRef<ClientMessage[]>([]);
-  const reconnectTimerRef = useRef<number | null>(null);
+  const transportRef = useRef<GameTransport | null>(null);
   const errorTimerRef = useRef<number | null>(null);
-  const intentionalCloseRef = useRef(false);
   const pendingPlayerNameRef = useRef<string>('机长');
   const autoStartPendingRef = useRef<boolean>(false);
-  const reconnectAttemptsRef = useRef(0);
+  const cueSeqRef = useRef(0);
+  const restoredOnceRef = useRef(false);
+  const prevAudioStateRef = useRef<ClientGameState | null>(null);
 
   const showError = useCallback((msg: string) => {
     setErrorMessage(msg);
@@ -128,67 +133,32 @@ export function useGameSocket(): UseGameSocketReturn {
   }, []);
 
   const sendRaw = useCallback((msg: ClientMessage) => {
-    const ws = wsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify(msg));
-    } else {
-      queueRef.current.push(msg);
-    }
+    transportRef.current?.send(msg);
   }, []);
 
-  const connect = useCallback(() => {
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) return;
+  useEffect(() => {
+    restoredOnceRef.current = false;
 
-    setStatus((prev) => (prev === 'disconnected' ? 'connecting' : prev));
-    const ws = new WebSocket(getWsUrl());
-    wsRef.current = ws;
-
-    ws.onopen = () => {
-      reconnectAttemptsRef.current = 0;
-      setStatus('connected');
-
-      // Attempt automatic session restore if we have a saved room session in this tab
-      const saved = loadSavedSession();
-      if (saved && queueRef.current.length === 0) {
-        ws.send(
-          JSON.stringify({
-            type: 'join_room',
-            roomCode: saved.roomCode,
-            playerName: saved.playerName,
-            preferredRole: saved.role,
-            reconnectToken: saved.reconnectToken,
-          } satisfies ClientMessage)
-        );
-      }
-
-      // Flush any queued messages
-      while (queueRef.current.length > 0) {
-        const next = queueRef.current.shift();
-        if (next) {
-          ws.send(JSON.stringify(next));
-        }
-      }
-    };
-
-    ws.onmessage = (event) => {
-      let msg: ServerMessage;
-      try {
-        msg = JSON.parse(String(event.data)) as ServerMessage;
-      } catch {
-        return;
-      }
+    const handleServerMessage = (msg: ServerMessage) => {
+      const transport = transportRef.current;
 
       switch (msg.type) {
         case 'room_joined': {
           const playerName =
             msg.state.players[msg.role]?.name || pendingPlayerNameRef.current || '机组';
+          const isP2PHost =
+            transport?.mode === 'p2p' &&
+            (transport.sessionRole === 'host' || transport.sessionRole === 'solo');
           saveSession({
             roomCode: msg.roomCode,
             reconnectToken: msg.reconnectToken,
             playerName,
             role: msg.role,
+            isP2PHost,
           });
           setGameState(msg.state);
+          prevAudioStateRef.current = msg.state;
+
           // Reflect room code in URL for easy sharing without adding history entries
           try {
             const url = new URL(window.location.href);
@@ -197,26 +167,73 @@ export function useGameSocket(): UseGameSocketReturn {
           } catch {
             // ignore URL errors
           }
+
           if (autoStartPendingRef.current) {
             autoStartPendingRef.current = false;
-            if (msg.state.phase === 'lobby' && msg.state.players.pilot && msg.state.players.copilot) {
-              ws.send(JSON.stringify({ type: 'start_game' } satisfies ClientMessage));
+            if (
+              msg.state.phase === 'lobby' &&
+              msg.state.players.pilot &&
+              msg.state.players.copilot
+            ) {
+              transport?.send({ type: 'start_game' });
             }
           }
           break;
         }
 
         case 'state_update': {
+          const prevAudio = prevAudioStateRef.current;
+          prevAudioStateRef.current = msg.state;
+
           setGameState(msg.state);
-          // Keep saved role synchronized if player swapped seats
           const saved = loadSavedSession();
           if (saved && msg.state.yourRole && saved.roomCode === msg.state.roomCode) {
             if (saved.role !== msg.state.yourRole) {
               saveSession({ ...saved, role: msg.state.yourRole });
             }
           }
-          if (msg.soundCue) {
+
+          // Detect newly placed slot (mid-round via slots diff, or 8th-die via gears/flaps/brakes diff)
+          let newlyPlacedSlot: SlotId | null = null;
+          if (prevAudio && prevAudio.roomCode === msg.state.roomCode) {
+            if (prevAudio.round === msg.state.round) {
+              for (const key of Object.keys(msg.state.slots) as SlotId[]) {
+                if (msg.state.slots[key] && !prevAudio.slots[key]) {
+                  newlyPlacedSlot = key;
+                  break;
+                }
+              }
+            } else {
+              // Round transitioned on 8th die — detect Gear/Flap/Brake unlock if that was the final die
+              if (msg.state.gears.some((g, i) => g && !prevAudio.gears[i])) {
+                newlyPlacedSlot = 'gear_1';
+              } else if (msg.state.flaps.some((f, i) => f && !prevAudio.flaps[i])) {
+                newlyPlacedSlot = 'flap_1';
+              } else if (msg.state.brakes.some((b, i) => b && !prevAudio.brakes[i])) {
+                newlyPlacedSlot = 'brake_1';
+              }
+            }
+          }
+
+          if (newlyPlacedSlot) {
+            soundEngine.playSlotAction(newlyPlacedSlot, {
+              radioCleared: msg.soundCue === 'radio_clear',
+            });
+            // Layer secondary outcome cues (engine spool, warning, touchdown/crash) without duplicating generic clicks
+            if (
+              msg.soundCue &&
+              msg.soundCue !== 'place_die' &&
+              msg.soundCue !== 'switch_click' &&
+              msg.soundCue !== 'radio_clear' &&
+              msg.soundCue !== 'coffee_gain'
+            ) {
+              soundEngine.play(msg.soundCue);
+            }
+          } else if (msg.soundCue) {
             soundEngine.play(msg.soundCue);
+          }
+
+          if (msg.soundCue) {
             cueSeqRef.current += 1;
             setLastSoundCue({ cue: msg.soundCue, seq: cueSeqRef.current });
           }
@@ -224,13 +241,13 @@ export function useGameSocket(): UseGameSocketReturn {
         }
 
         case 'error': {
-          // If auto-reconnect failed because room expired, clear stale session silently
           const saved = loadSavedSession();
           if (
             saved &&
             (msg.message.includes('不存在') ||
               msg.message.includes('not found') ||
-              msg.message.includes('已满'))
+              msg.message.includes('已满') ||
+              msg.message.includes('离线'))
           ) {
             saveSession(null);
           }
@@ -247,42 +264,52 @@ export function useGameSocket(): UseGameSocketReturn {
       }
     };
 
-    ws.onclose = () => {
-      wsRef.current = null;
-      if (intentionalCloseRef.current) {
-        setStatus('disconnected');
-        return;
-      }
-      setStatus('reconnecting');
-      const delay = Math.min(4000, 600 * Math.pow(1.6, reconnectAttemptsRef.current));
-      reconnectAttemptsRef.current += 1;
-      reconnectTimerRef.current = window.setTimeout(() => {
-        connect();
-      }, delay);
-    };
+    const transport = new GameTransport({
+      onMessage: handleServerMessage,
+      onStatusChange: (nextStatus, detailZh) => {
+        setStatus(nextStatus);
+        if (detailZh) {
+          setStatusDetailZh(detailZh);
+        }
+      },
+      onModeChange: (mode) => {
+        setTransportMode(mode);
+      },
+      onReady: (mode) => {
+        setTransportMode(mode);
+        if (restoredOnceRef.current) return;
+        restoredOnceRef.current = true;
 
-    ws.onerror = () => {
-      // onclose will handle reconnect
-    };
-  }, [showError]);
+        // Auto-restore tab session on reload (always for WS; for P2P only if Guest reconnecting to live Host)
+        const saved = loadSavedSession();
+        if (saved) {
+          if (mode === 'ws' || (mode === 'p2p' && !saved.isP2PHost)) {
+            transport.send({
+              type: 'join_room',
+              roomCode: saved.roomCode,
+              playerName: saved.playerName,
+              preferredRole: saved.role,
+              reconnectToken: saved.reconnectToken,
+            });
+          } else {
+            // Stale local P2P host session cannot survive page reload
+            saveSession(null);
+          }
+        }
+      },
+    });
 
-  useEffect(() => {
-    intentionalCloseRef.current = false;
-    connect();
+    transportRef.current = transport;
+    void transport.connect();
+
     return () => {
-      intentionalCloseRef.current = true;
-      if (reconnectTimerRef.current !== null) {
-        window.clearTimeout(reconnectTimerRef.current);
-      }
       if (errorTimerRef.current !== null) {
         window.clearTimeout(errorTimerRef.current);
       }
-      if (wsRef.current) {
-        wsRef.current.close();
-        wsRef.current = null;
-      }
+      transport.disconnect();
+      transportRef.current = null;
     };
-  }, [connect]);
+  }, [showError]);
 
   const createRoom = useCallback(
     (args: {
@@ -407,6 +434,8 @@ export function useGameSocket(): UseGameSocketReturn {
 
   return {
     status,
+    statusDetailZh,
+    transportMode,
     gameState,
     lastSoundCue,
     errorMessage,

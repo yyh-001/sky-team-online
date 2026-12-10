@@ -7,6 +7,7 @@ import {
   type HoverSlotInfo,
   type QualityPreset,
 } from '../three/CockpitScene';
+import type { TutorialHighlightArea } from './TutorialCoach';
 
 export interface PerfInfo {
   fps: number;
@@ -22,6 +23,7 @@ interface CockpitViewportProps {
   legalSlots: SlotId[];
   recommendedDieId?: string | null;
   recommendedSlotId?: SlotId | null;
+  tutorialHighlightArea?: TutorialHighlightArea | null;
   cameraPreset: CameraPreset;
   qualityPreset: QualityPreset | null;
   lastSoundCue: SoundCueEvent | null;
@@ -40,6 +42,7 @@ const CockpitViewportInner: React.FC<CockpitViewportProps> = ({
   legalSlots,
   recommendedDieId = null,
   recommendedSlotId = null,
+  tutorialHighlightArea = null,
   cameraPreset,
   qualityPreset,
   lastSoundCue,
@@ -112,6 +115,7 @@ const CockpitViewportInner: React.FC<CockpitViewportProps> = ({
       legalSlots,
       recommendedDieId,
       recommendedSlotId,
+      tutorialHighlightArea,
     });
   }, [
     gameState,
@@ -121,6 +125,7 @@ const CockpitViewportInner: React.FC<CockpitViewportProps> = ({
     legalSlots,
     recommendedDieId,
     recommendedSlotId,
+    tutorialHighlightArea,
   ]);
 
   // Update camera preset

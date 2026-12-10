@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
   BookOpen,
+  Camera,
   Check,
   Copy,
   Flame,
@@ -24,8 +25,16 @@ import {
 import { AIRPORT_SCENARIOS, getScenarioById } from '../../../shared/airports';
 import type { AirportScenario, ClientGameState, Role } from '../../../shared/types';
 import type { ConnectionStatus } from '../hooks/useGameSocket';
-import type { QualityPreset } from '../three/CockpitScene';
+import { buildInviteUrl, type TransportMode } from '../net/p2pTransport';
+import type { CameraPreset, QualityPreset } from '../three/CockpitScene';
 import type { PerfInfo } from './CockpitViewport';
+
+const CAMERA_PRESETS: Array<{ id: CameraPreset; label: string; title: string }> = [
+  { id: 'cockpit', label: '全景', title: '驾驶舱全景视角 (快捷键 1)' },
+  { id: 'console', label: '仪表', title: '中控仪表视角 (快捷键 2)' },
+  { id: 'windshield', label: '舷窗', title: '前向舷窗视角 (快捷键 3)' },
+  { id: 'external', label: '机外', title: '第三人称客机外部视角，可拖动鼠标环绕 (快捷键 4)' },
+];
 
 const QUALITY_PRESETS: Array<{ id: QualityPreset; label: string; title: string }> = [
   { id: 'fast', label: '流畅', title: '流畅模式：高帧率、关闭后处理与阴影，适合核显/轻薄本' },
@@ -35,9 +44,13 @@ const QUALITY_PRESETS: Array<{ id: QualityPreset; label: string; title: string }
 
 interface LobbyScreenProps {
   status: ConnectionStatus;
+  statusDetailZh: string;
+  transportMode: TransportMode;
   gameState: ClientGameState | null;
   previewScenarioId: string;
   onPreviewScenarioChange: (scenarioId: string) => void;
+  cameraPreset: CameraPreset;
+  onChangeCameraPreset: (preset: CameraPreset) => void;
   qualityPreset: QualityPreset;
   perfInfo: PerfInfo | null;
   onChangeQualityPreset: (preset: QualityPreset) => void;
@@ -119,9 +132,13 @@ const renderModuleBadges = (scenario: AirportScenario) => {
 
 export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   status,
+  statusDetailZh,
+  transportMode,
   gameState,
   previewScenarioId,
   onPreviewScenarioChange,
+  cameraPreset,
+  onChangeCameraPreset,
   qualityPreset,
   perfInfo,
   onChangeQualityPreset,
@@ -170,7 +187,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   const isConnected = status === 'connected';
 
   const handleCopyInvite = async (code: string) => {
-    const url = `${window.location.origin}${window.location.pathname}?room=${code}`;
+    const url = buildInviteUrl(code);
     try {
       await navigator.clipboard.writeText(url);
       setCopiedLink(true);
@@ -200,7 +217,23 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
         </div>
       </div>
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+        <div className="camera-switcher" role="group" aria-label="3D 视角切换">
+          <Camera size={12} color="var(--pilot)" style={{ marginLeft: 4, marginRight: 2 }} />
+          {CAMERA_PRESETS.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              className={`cam-btn ${cameraPreset === p.id ? 'active' : ''}`}
+              onClick={() => onChangeCameraPreset(p.id)}
+              title={p.title}
+              data-camera-preset={p.id}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+
         <div className="camera-switcher" role="group" aria-label="画质切换">
           <Gauge size={12} color="var(--amber)" style={{ marginLeft: 4, marginRight: 2 }} />
           {QUALITY_PRESETS.map((q) => (
@@ -226,18 +259,26 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           )}
         </div>
 
-        <span className="conn-pill">
+        <span
+          className="conn-pill"
+          data-testid="transport-mode-pill"
+          title={statusDetailZh}
+        >
           <span
             className={`led ${
               status === 'connected'
-                ? 'led-green'
+                ? transportMode === 'p2p'
+                  ? 'led-blue'
+                  : 'led-green'
                 : status === 'reconnecting' || status === 'connecting'
                   ? 'led-amber'
                   : 'led-red'
             }`}
           />
           {status === 'connected'
-            ? 'ATC ONLINE'
+            ? transportMode === 'p2p'
+              ? 'P2P WEBRTC'
+              : 'ATC WS'
             : status === 'reconnecting'
               ? 'RECONNECTING'
               : status === 'connecting'

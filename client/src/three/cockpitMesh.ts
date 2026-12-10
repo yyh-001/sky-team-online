@@ -1,6 +1,15 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { AirportScenario, ClientGameState, Role, SlotId } from '../../../shared/types';
 import type { CockpitTextureBank } from './textures';
+
+export type TutorialHighlightArea =
+  | 'flight_strip'
+  | 'axis'
+  | 'engines'
+  | 'radio'
+  | 'gear_flaps_brakes'
+  | 'coffee_reroll';
 
 export interface SlotVisual {
   slotId: SlotId;
@@ -115,6 +124,7 @@ export class CockpitMesh {
   private warningActive = false;
   private hoveredSlotId: SlotId | null = null;
   private recommendedSlotId: SlotId | null = null;
+  private tutorialHighlightArea: TutorialHighlightArea | null = null;
 
   // Single pooled 3D tutorial spotlight beacon (outer emerald frame + 4 corner chevrons + hovering pointer)
   private readonly tutorialBeaconGroup = new THREE.Group();
@@ -124,65 +134,61 @@ export class CockpitMesh {
   private readonly tutorialPointerMesh: THREE.Mesh;
   private readonly tutorialPointerMat: THREE.MeshStandardMaterial;
 
+  // 2 pooled lightweight 3D area spotlight frames for 6-station Cockpit Instrument Tour
+  private readonly areaHighlightMat: THREE.MeshStandardMaterial;
+  private readonly areaFrames: THREE.Group[] = [];
+
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
 
   constructor(private readonly textures: CockpitTextureBank) {
     // Shared multi-map PBR cockpit materials (Nano Banana 3 albedo + derived bump & roughness)
-    // Satin aerospace finish with subtle cabin bounce lift so panels read rich gunmetal (never #000000)
+    // Authentic Airbus blue-grey / aerospace charcoal multi-map PBR materials (ZERO self-emissive so real shadows pop!)
     const brushedMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#c4d0e0',
+        color: '#8899ad',
         map: textures.brushedMetalMap,
         bumpMap: textures.brushedMetalBump,
-        bumpScale: 0.016,
+        bumpScale: 0.022,
         roughnessMap: textures.brushedMetalRoughness,
-        roughness: 0.8,
-        metalness: 0.44,
-        emissive: '#0c131d',
-        emissiveIntensity: 0.45,
-        envMapIntensity: 0.85,
+        roughness: 0.72,
+        metalness: 0.56,
+        envMapIntensity: 1.0,
       })
     );
 
     const darkFrameMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#c0ccdc',
+        color: '#7a8a9c',
         map: textures.bulkheadMap,
         bumpMap: textures.bulkheadBump,
-        bumpScale: 0.02,
+        bumpScale: 0.024,
         roughnessMap: textures.bulkheadRoughness,
-        roughness: 0.78,
-        metalness: 0.44,
-        emissive: '#101824',
-        emissiveIntensity: 0.58,
-        envMapIntensity: 0.85,
+        roughness: 0.74,
+        metalness: 0.54,
+        envMapIntensity: 0.95,
       })
     );
 
     const trimAlloyMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: '#7c8da3',
-        roughness: 0.34,
-        metalness: 0.74,
-        emissive: '#0f1722',
-        emissiveIntensity: 0.3,
-        envMapIntensity: 1.0,
+        roughness: 0.28,
+        metalness: 0.84,
+        envMapIntensity: 1.15,
       })
     );
 
     const leatherMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#c2ccd8',
+        color: '#6b7582',
         map: textures.glareshieldLeatherMap,
         bumpMap: textures.glareshieldLeatherBump,
-        bumpScale: 0.014,
+        bumpScale: 0.018,
         roughnessMap: textures.glareshieldLeatherRoughness,
         roughness: 0.92,
-        metalness: 0.06,
-        emissive: '#0d141e',
-        emissiveIntensity: 0.52,
-        envMapIntensity: 0.65,
+        metalness: 0.05,
+        envMapIntensity: 0.6,
       })
     );
 
@@ -208,40 +214,69 @@ export class CockpitMesh {
     // 2. Upper Vertical Avionics Panel (PFD / ND Radar / ECAM Glass Displays)
     this.buildAvionicsDisplays(darkFrameMat, trimAlloyMat);
 
-    // 3. Main Sloped Console Deck
-    this.consoleDeck.position.set(0, 0.22, -0.84);
-    this.consoleDeck.rotation.x = 0.39; // ~22.3 deg ergonomic tilt toward pilots
+    // 3. Tier C — Unified Strictly Coplanar 3-Panel Airliner Console (rotation.y = 0 -> ZERO inter-panel clipping!)
+    // Max top-rear Y <= 0.37, minZ >= -1.32 -> huge clearance from MIP (y >= 0.70, z = -1.70); frontZ <= +0.04 -> clear of Dice Tray!
+    this.consoleDeck.position.set(0, 0.16, -0.65);
+    this.consoleDeck.rotation.x = 0.3; // ~17.2 deg ergonomic airliner pedestal slope
+    this.consoleDeck.scale.set(0.94, 0.94, 0.84);
     this.root.add(this.consoleDeck);
 
-    // Center Pedestal Plate
-    const centerBaseGeo = this.trackGeo(new THREE.BoxGeometry(1.86, 0.12, 1.68));
+    // Continuous recessed dark under-chassis spanning beneath all 3 coplanar panels (prevents any floating void in seam gaps)
+    const underChassis = new THREE.Mesh(
+      this.trackGeo(new THREE.BoxGeometry(4.24, 0.08, 1.62)),
+      darkFrameMat
+    );
+    underChassis.position.set(0, -0.095, 0.02);
+    this.consoleDeck.add(underChassis);
+
+    // Center Pedestal Plate: x ∈ [-0.92, +0.92], z ∈ [-0.82, +0.86], top face y = 0
+    const centerBaseGeo = this.trackGeo(new RoundedBoxGeometry(1.84, 0.12, 1.68, 2, 0.018));
     const centerBase = new THREE.Mesh(centerBaseGeo, brushedMat);
     centerBase.position.set(0, -0.06, 0.02);
     this.consoleDeck.add(centerBase);
 
-    // Subtle glowing pilot/copilot divider rails on center pedestal
-    const cyanRailMat = this.trackMat(
+    // Crisp recessed parallel seam channels (x = ±0.95, gap = 0.06 between center ±0.92 and coplanar wings ±0.98..±2.14)
+    // Strictly recessed BELOW top face (y = -0.024) and ending BEFORE front lip (z <= 0.82) -> NEVER slices panels or dice!
+    const seamMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#0ea5e9',
-        emissive: '#0ea5e9',
-        emissiveIntensity: 0.75,
-        roughness: 0.35,
+        color: '#111722',
+        roughness: 0.55,
+        metalness: 0.65,
       })
     );
-    const amberRailMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#f97316',
-        emissive: '#f97316',
-        emissiveIntensity: 0.75,
-        roughness: 0.35,
+    const channelGeo = this.trackGeo(new THREE.BoxGeometry(0.056, 0.02, 1.62));
+    const screwGeo = this.trackGeo(new THREE.CylinderGeometry(0.011, 0.011, 0.008, 8));
+    for (const side of [-1, 1] as const) {
+      const channel = new THREE.Mesh(channelGeo, seamMat);
+      channel.position.set(side * 0.95, -0.024, 0.02);
+      this.consoleDeck.add(channel);
+
+      // Machined hex fastener screws lining the outer edge of the center plate
+      for (const sz of [-0.72, -0.24, 0.24, 0.72]) {
+        const screw = new THREE.Mesh(screwGeo, trimAlloyMat);
+        screw.position.set(side * 0.895, 0.002, sz);
+        this.consoleDeck.add(screw);
+      }
+    }
+
+    // Baked Crevice Contact AO decals grounding Attitude Sphere, Throttle Quadrant, and Coffee Station
+    const aoMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        map: textures.creviceAoMap,
+        transparent: true,
+        depthWrite: false,
+        opacity: 0.72,
       })
     );
-    const railGeo = this.trackGeo(new THREE.BoxGeometry(0.022, 0.014, 1.6));
-    const leftRail = new THREE.Mesh(railGeo, cyanRailMat);
-    leftRail.position.set(-0.92, 0.004, 0.02);
-    const rightRail = new THREE.Mesh(railGeo, amberRailMat);
-    rightRail.position.set(0.92, 0.004, 0.02);
-    this.consoleDeck.add(leftRail, rightRail);
+    const addAoPatch = (x: number, z: number, w: number, d: number) => {
+      const patch = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(w, d)), aoMat);
+      patch.rotation.x = -Math.PI / 2;
+      patch.position.set(x, 0.004, z);
+      this.consoleDeck.add(patch);
+    };
+    addAoPatch(0, -0.42, 0.62, 0.62); // Attitude sphere contact shadow
+    addAoPatch(0, 0.11, 0.64, 0.48); // Dual thrust lever quadrant contact shadow
+    addAoPatch(0.11, 0.36, 0.44, 0.22); // Coffee cupholders contact shadow
 
     // Center: Attitude Indicator Sphere + Axis Sockets
     const att = this.buildAttitudeInstrument(trimAlloyMat, darkFrameMat);
@@ -355,6 +390,35 @@ export class CockpitMesh {
     this.tutorialBeaconGroup.add(this.tutorialPointerMesh);
     this.tutorialBeaconGroup.visible = false;
 
+    // Pooled emerald area highlight frames (unit 1x1 perimeter frames scaled cleanly per instrument zone!)
+    this.areaHighlightMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#34d399',
+        emissive: '#10b981',
+        emissiveIntensity: 2.6,
+        roughness: 0.2,
+        transparent: true,
+        opacity: 0.9,
+      })
+    );
+    const edgeBarH = this.trackGeo(new THREE.BoxGeometry(1, 0.022, 0.032));
+    const edgeBarV = this.trackGeo(new THREE.BoxGeometry(0.032, 0.022, 1));
+    for (let f = 0; f < 2; f++) {
+      const frame = new THREE.Group();
+      const topBar = new THREE.Mesh(edgeBarH, this.areaHighlightMat);
+      topBar.position.z = -0.5;
+      const botBar = new THREE.Mesh(edgeBarH, this.areaHighlightMat);
+      botBar.position.z = 0.5;
+      const leftBar = new THREE.Mesh(edgeBarV, this.areaHighlightMat);
+      leftBar.position.x = -0.5;
+      const rightBar = new THREE.Mesh(edgeBarV, this.areaHighlightMat);
+      rightBar.position.x = 0.5;
+      frame.add(topBar, botBar, leftBar, rightBar);
+      frame.visible = false;
+      this.consoleDeck.add(frame);
+      this.areaFrames.push(frame);
+    }
+
     // Enable grounded contact shadows on console deck, controls, levers, mugs, and dice trays
     const enableShadowGroup = (group: THREE.Object3D) => {
       group.traverse((obj) => {
@@ -389,76 +453,83 @@ export class CockpitMesh {
     alloyMat: THREE.Material,
     leatherMat: THREE.Material
   ): void {
-    // 1. Contoured Anti-Glare Glareshield Hood (lifted cleanly above upper glass displays)
-    const glareTop = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(6.8, 0.12, 0.72)), leatherMat);
-    glareTop.position.set(0, 1.02, -1.96);
-    glareTop.rotation.x = 0.06;
+    // === TIER A: Glareshield Coaming & Flush Integrated FCU / MCP (strictly y >= 1.135, ZERO overlap with MIP!) ===
+    const glareTop = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(7.0, 0.11, 0.72)), leatherMat);
+    glareTop.position.set(0, 1.29, -1.94);
+    glareTop.rotation.x = 0.05;
     this.root.add(glareTop);
 
-    // Front MCP Autopilot Glareshield Panel Face (backlit digital SPD/HDG/ALT/VS readouts)
-    const mcpBacking = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.26, 0.16, 0.08)), frameMat);
-    mcpBacking.position.set(0, 0.95, -1.62);
-    mcpBacking.rotation.x = -0.1;
+    // Flush Integrated MCP Autopilot Front Bezel recessed cleanly inside the glareshield brow (y: 1.145..1.275)
+    const mcpBacking = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.22, 0.14, 0.08)), frameMat);
+    mcpBacking.position.set(0, 1.21, -1.58);
+    mcpBacking.rotation.x = -0.06;
     this.root.add(mcpBacking);
 
     const mcpTex = this.textures.createMcpPanelTexture();
     const mcpFace = new THREE.Mesh(
-      this.trackGeo(new THREE.PlaneGeometry(3.16, 0.145)),
+      this.trackGeo(new THREE.PlaneGeometry(3.12, 0.125)),
       this.trackMat(new THREE.MeshBasicMaterial({ map: mcpTex, color: '#dce6f2' }))
     );
-    mcpFace.position.set(0, 0.95, -1.576);
-    mcpFace.rotation.x = -0.1;
+    mcpFace.position.set(0, 1.21, -1.536);
+    mcpFace.rotation.x = -0.06;
     this.root.add(mcpFace);
 
-    // 4 Sculpted 3D Machined Aluminum MCP Autopilot Rotary Knobs (SPD, HDG, ALT, V/S)
-    const knobGeo = this.trackGeo(new THREE.CylinderGeometry(0.026, 0.028, 0.045, 16));
-    for (const kx of [-1.14, -0.5, 0.5, 1.14]) {
+    // 4 Sculpted 3D Machined Aluminum MCP Rotary Knobs (SPD, HDG, ALT, V/S) recessed strictly inside MCP lower bezel
+    const knobGeo = this.trackGeo(new THREE.CylinderGeometry(0.022, 0.024, 0.04, 16));
+    for (const kx of [-1.22, -0.68, 0.68, 1.22]) {
       const knob = new THREE.Mesh(knobGeo, alloyMat);
-      knob.rotation.x = Math.PI / 2 - 0.1;
-      knob.position.set(kx, 0.905, -1.56);
+      knob.rotation.x = Math.PI / 2 - 0.06;
+      knob.position.set(kx, 1.175, -1.525);
       this.root.add(knob);
     }
 
-    // Master Warning (Red) & Master Caution (Amber) Annunciators flanking the MCP panel
-    const annGeo = this.trackGeo(new THREE.BoxGeometry(0.11, 0.055, 0.036));
+    // Master Warning (Red) & Master Caution (Amber) Annunciators recessed flush into left/right glareshield wings (y = 1.21!)
+    const wingGlareL = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.45, 0.13, 0.08)), frameMat);
+    wingGlareL.position.set(-2.34, 1.21, -1.56);
+    wingGlareL.rotation.y = 0.14;
+    const wingGlareR = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.45, 0.13, 0.08)), frameMat);
+    wingGlareR.position.set(2.34, 1.21, -1.56);
+    wingGlareR.rotation.y = -0.14;
+    this.root.add(wingGlareL, wingGlareR);
+
+    const annGeo = this.trackGeo(new THREE.BoxGeometry(0.11, 0.052, 0.03));
     const warnL = new THREE.Mesh(annGeo, this.warningLedMat);
-    warnL.position.set(-1.76, 0.95, -1.59);
+    warnL.position.set(-1.78, 1.21, -1.56);
     const cautL = new THREE.Mesh(annGeo, this.cautionLedMat);
-    cautL.position.set(-1.9, 0.95, -1.59);
+    cautL.position.set(-1.93, 1.21, -1.54);
     const warnR = new THREE.Mesh(annGeo, this.warningLedMat);
-    warnR.position.set(1.76, 0.95, -1.59);
+    warnR.position.set(1.78, 1.21, -1.56);
     const cautR = new THREE.Mesh(annGeo, this.cautionLedMat);
-    cautR.position.set(1.9, 0.95, -1.59);
+    cautR.position.set(1.93, 1.21, -1.54);
     this.root.add(warnL, cautL, warnR, cautR);
 
-    // Subtle glowing Pilot cyan / Co-Pilot amber cove strips beneath glareshield lip
+    // Subtle indirect Pilot cyan / Co-Pilot amber cove strips tucked cleanly under glareshield lip (y = 1.135 > MIP top 1.08!)
     const leftTube = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(2.5, 0.012, 0.015)),
+      this.trackGeo(new THREE.BoxGeometry(2.3, 0.01, 0.014)),
       this.trackMat(new THREE.MeshBasicMaterial({ color: '#38bdf8' }))
     );
-    leftTube.position.set(-1.45, 0.87, -1.62);
+    leftTube.position.set(-1.42, 1.135, -1.66);
     const rightTube = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(2.5, 0.012, 0.015)),
+      this.trackGeo(new THREE.BoxGeometry(2.3, 0.01, 0.014)),
       this.trackMat(new THREE.MeshBasicMaterial({ color: '#fb923c' }))
     );
-    rightTube.position.set(1.45, 0.87, -1.62);
+    rightTube.position.set(1.42, 1.135, -1.66);
     this.root.add(leftTube, rightTube);
 
-    // 2. Panoramic 3-Pane Airliner Windshield + Wrap-Around Side Windows (ZERO solid black sidebars!)
-    // Slim Center Windshield Mullion Pillar + Standby Compass
+    // === PANORAMIC 3-PANE WINDSHIELD & OPEN SIDE WINDOWS (all pillars start strictly ABOVE glareshield y >= 1.32!) ===
     const centerPillar = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(0.105, 2.28, 0.14)),
+      this.trackGeo(new THREE.BoxGeometry(0.105, 2.04, 0.14)),
       frameMat
     );
-    centerPillar.position.set(0, 2.08, -2.26);
-    centerPillar.rotation.x = -0.12;
+    centerPillar.position.set(0, 2.34, -2.26);
+    centerPillar.rotation.x = -0.1;
     this.root.add(centerPillar);
 
-    const compBox = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.24, 0.14, 0.18)), frameMat);
-    compBox.position.set(0, 2.52, -2.18);
+    const compBox = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.24, 0.13, 0.16)), frameMat);
+    compBox.position.set(0, 2.74, -2.18);
     this.root.add(compBox);
     const compFace = new THREE.Mesh(
-      this.trackGeo(new THREE.PlaneGeometry(0.16, 0.075)),
+      this.trackGeo(new THREE.PlaneGeometry(0.16, 0.07)),
       this.trackMat(
         new THREE.MeshStandardMaterial({
           color: '#0c1f33',
@@ -468,122 +539,140 @@ export class CockpitMesh {
         })
       )
     );
-    compFace.position.set(0, 2.52, -2.088);
+    compFace.position.set(0, 2.74, -2.098);
     this.root.add(compFace);
 
-    // Angled Front-Side A-Pillars framing panoramic front panes + open side cockpit windows!
-    const aPillarGeo = this.trackGeo(new THREE.BoxGeometry(0.16, 2.38, 0.18));
+    // Angled Front-Side A-Pillars framing panoramic front panes + open side cockpit windows
+    const aPillarGeo = this.trackGeo(new THREE.BoxGeometry(0.16, 2.12, 0.18));
     const leftAPillar = new THREE.Mesh(aPillarGeo, frameMat);
-    leftAPillar.position.set(-2.55, 2.08, -2.1);
-    leftAPillar.rotation.z = -0.18;
+    leftAPillar.position.set(-2.62, 2.34, -2.1);
+    leftAPillar.rotation.z = -0.17;
     leftAPillar.rotation.y = 0.35;
     const rightAPillar = new THREE.Mesh(aPillarGeo, frameMat);
-    rightAPillar.position.set(2.55, 2.08, -2.1);
-    rightAPillar.rotation.z = 0.18;
+    rightAPillar.position.set(2.62, 2.34, -2.1);
+    rightAPillar.rotation.z = 0.17;
     rightAPillar.rotation.y = -0.35;
     this.root.add(leftAPillar, rightAPillar);
 
-    // Machined metallic trim strips catching warm highlights on A-pillars
-    const trimGeo = this.trackGeo(new THREE.BoxGeometry(0.025, 2.24, 0.03));
+    const trimGeo = this.trackGeo(new THREE.BoxGeometry(0.024, 2.0, 0.028));
     const leftATrim = new THREE.Mesh(trimGeo, alloyMat);
-    leftATrim.position.set(-2.46, 2.08, -2.02);
-    leftATrim.rotation.z = -0.18;
+    leftATrim.position.set(-2.53, 2.34, -2.02);
+    leftATrim.rotation.z = -0.17;
     const rightATrim = new THREE.Mesh(trimGeo, alloyMat);
-    rightATrim.position.set(2.46, 2.08, -2.02);
-    rightATrim.rotation.z = 0.18;
+    rightATrim.position.set(2.53, 2.34, -2.02);
+    rightATrim.rotation.z = 0.17;
     this.root.add(leftATrim, rightATrim);
 
-    // Angled Side Window Sills extending outward along 16:9 side windows (sky visible above!)
+    // Angled Side Window Sills aligned cleanly with glareshield height (y = 1.22 -> sky open above!)
     const sillGeo = this.trackGeo(new THREE.BoxGeometry(0.24, 0.12, 3.2));
     const leftSill = new THREE.Mesh(sillGeo, leatherMat);
-    leftSill.position.set(-3.38, 0.89, -0.78);
+    leftSill.position.set(-3.46, 1.18, -0.78);
     leftSill.rotation.y = -0.42;
     const rightSill = new THREE.Mesh(sillGeo, leatherMat);
-    rightSill.position.set(3.38, 0.89, -0.78);
+    rightSill.position.set(3.46, 1.18, -0.78);
     rightSill.rotation.y = 0.42;
     this.root.add(leftSill, rightSill);
 
-    // Distant Side Window B-Pillars & Overhead Roof Arch
-    const bPillarGeo = this.trackGeo(new THREE.BoxGeometry(0.22, 2.5, 0.28));
+    // Distant Side Window B-Pillars & Overhead Roof Brow
+    const bPillarGeo = this.trackGeo(new THREE.BoxGeometry(0.22, 2.3, 0.28));
     const leftBPillar = new THREE.Mesh(bPillarGeo, frameMat);
-    leftBPillar.position.set(-4.25, 2.05, 0.55);
+    leftBPillar.position.set(-4.35, 2.25, 0.55);
     const rightBPillar = new THREE.Mesh(bPillarGeo, frameMat);
-    rightBPillar.position.set(4.25, 2.05, 0.55);
+    rightBPillar.position.set(4.35, 2.25, 0.55);
     this.root.add(leftBPillar, rightBPillar);
 
-    const overhead = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(9.2, 0.55, 2.9)), frameMat);
-    overhead.position.set(0, 3.26, -1.15);
+    const overhead = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(9.4, 0.55, 2.9)), frameMat);
+    overhead.position.set(0, 3.42, -1.15);
     overhead.rotation.x = 0.1;
     this.root.add(overhead);
 
-    // 3. Enclosed Lower Cockpit Interior Deck, Unified Pedestal Skirt & Dual Side Consoles
-    // Continuous contoured lower deck & pedestal floor directly under the 3 interactive consoles (eliminates floating void!)
-    const unifiedSkirt = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(5.6, 0.55, 2.45)),
-      brushedMat
-    );
-    unifiedSkirt.position.set(0, -0.25, -0.72);
-    unifiedSkirt.rotation.x = 0.34;
-    this.root.add(unifiedSkirt);
-
-    // Foreground lower cabin knee-deck & floor apron framing the dice tray cleanly across 16:9 bottom edges
-    const floorApron = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(8.6, 0.32, 3.2)),
+    // === STEP-DOWN HORIZONTAL INSTRUMENT SILL LEDGE (strictly below MIP y=0.70, cleanly above Tier C y<=0.44!) ===
+    const stepLedge = new THREE.Mesh(
+      this.trackGeo(new THREE.BoxGeometry(6.8, 0.08, 0.56)),
       frameMat
     );
-    floorApron.position.set(0, -0.44, 0.42);
+    stepLedge.position.set(0, 0.61, -1.52);
+    this.root.add(stepLedge);
+
+    const stepLip = new THREE.Mesh(
+      this.trackGeo(new THREE.BoxGeometry(6.6, 0.022, 0.035)),
+      alloyMat
+    );
+    stepLip.position.set(0, 0.642, -1.25);
+    this.root.add(stepLip);
+
+    // Vertical riser wall bridging step ledge cleanly down behind the sloped consoles
+    const riserWall = new THREE.Mesh(
+      this.trackGeo(new THREE.BoxGeometry(6.8, 0.45, 0.1)),
+      frameMat
+    );
+    riserWall.position.set(0, 0.38, -1.32);
+    this.root.add(riserWall);
+
+    // === ENCLOSED LOWER COCKPIT DECK, PEDESTAL SKIRT & DUAL AIRBUS SIDESTICKS ===
+    const unifiedSkirt = new THREE.Mesh(
+      this.trackGeo(new THREE.BoxGeometry(5.5, 0.46, 2.15)),
+      brushedMat
+    );
+    unifiedSkirt.position.set(0, -0.22, -0.52);
+    unifiedSkirt.rotation.x = 0.28;
+    this.root.add(unifiedSkirt);
+
+    const floorApron = new THREE.Mesh(
+      this.trackGeo(new THREE.BoxGeometry(8.8, 0.34, 3.3)),
+      frameMat
+    );
+    floorApron.position.set(0, -0.44, 0.48);
     this.root.add(floorApron);
 
-    // Angled Left & Right Lower Cockpit Sidewalls (strictly BELOW the side windows y <= 0.86!)
-    const lowerWallGeo = this.trackGeo(new THREE.BoxGeometry(0.26, 1.48, 3.5));
+    // Angled Left & Right Lower Cockpit Sidewalls (strictly below side window sills y <= 1.15)
+    const lowerWallGeo = this.trackGeo(new THREE.BoxGeometry(0.26, 1.75, 3.5));
     const leftLowerWall = new THREE.Mesh(lowerWallGeo, frameMat);
-    leftLowerWall.position.set(-3.45, 0.14, -0.58);
+    leftLowerWall.position.set(-3.52, 0.28, -0.58);
     leftLowerWall.rotation.y = -0.36;
     const rightLowerWall = new THREE.Mesh(lowerWallGeo, frameMat);
-    rightLowerWall.position.set(3.45, 0.14, -0.58);
+    rightLowerWall.position.set(3.52, 0.28, -0.58);
     rightLowerWall.rotation.y = 0.36;
     this.root.add(leftLowerWall, rightLowerWall);
 
-    // Sculpted Outer Pilot & Co-Pilot Side Consoles + Backlit Avionics Panels + 3D Airbus Sidesticks
+    // Sculpted Outer Captain & F/O Side Consoles + Backlit Avionics Panels + Animated 3D Airbus Sidesticks
     const buildSideStation = (side: 'pilot' | 'copilot', stickPivot: THREE.Group) => {
       const sign = side === 'pilot' ? -1 : 1;
-      const accentHex = side === 'pilot' ? '#38bdf8' : '#fb923c';
       const station = new THREE.Group();
-      station.position.set(sign * 2.66, 0.08, -0.26);
-      station.rotation.y = -sign * 0.24;
-      station.rotation.z = -sign * 0.14;
+      // Positioned strictly outside coplanar Tier C outer wing edge (|x| = 2.01) with >= 0.16 clean gap!
+      station.position.set(sign * 2.74, 0.04, -0.22);
+      station.rotation.y = -sign * 0.14;
+      station.rotation.z = -sign * 0.1;
       this.root.add(station);
 
-      // Side console sloped deck
-      const deck = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.95, 0.22, 1.92)), brushedMat);
-      deck.position.set(0, -0.1, 0);
+      const deck = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.86, 0.24, 1.84)), brushedMat);
+      deck.position.set(0, -0.11, 0);
       station.add(deck);
 
-      // Backlit side avionics / circuit-breaker panel
       const sideTex = this.textures.createSideConsoleTexture(side);
       const panelFace = new THREE.Mesh(
-        this.trackGeo(new THREE.PlaneGeometry(0.56, 1.05)),
+        this.trackGeo(new THREE.PlaneGeometry(0.52, 1.0)),
         this.trackMat(new THREE.MeshBasicMaterial({ map: sideTex, color: '#dce6f2' }))
       );
       panelFace.rotation.x = -Math.PI / 2;
-      panelFace.position.set(sign * 0.06, 0.015, -0.32);
+      panelFace.position.set(sign * 0.05, 0.015, -0.32);
       station.add(panelFace);
 
-      // Glowing cove accent edge along inner side console rail
+      // Subtle dark machined bumper rail (zero glowing toy neon bars at viewport margins!)
       const rail = new THREE.Mesh(
-        this.trackGeo(new THREE.BoxGeometry(0.025, 0.018, 1.78)),
-        this.trackMat(new THREE.MeshBasicMaterial({ color: accentHex }))
+        this.trackGeo(new THREE.BoxGeometry(0.024, 0.016, 1.72)),
+        frameMat
       );
-      rail.position.set(-sign * 0.44, 0.018, 0);
+      rail.position.set(-sign * 0.41, 0.016, 0);
       station.add(rail);
 
-      // Sculpted 3D Airbus Sidestick Controller (tilts dynamically with aircraft axis!)
+      // Sculpted 3D Airbus Sidestick Controller (tilts smoothly with aircraft axis!)
       const stickBase = new THREE.Group();
-      stickBase.position.set(-sign * 0.08, 0.02, 0.44);
+      stickBase.position.set(-sign * 0.14, 0.02, 0.44);
       station.add(stickBase);
 
       const collar = new THREE.Mesh(
-        this.trackGeo(new THREE.CylinderGeometry(0.11, 0.13, 0.04, 16)),
+        this.trackGeo(new THREE.CylinderGeometry(0.105, 0.125, 0.04, 16)),
         alloyMat
       );
       collar.position.y = 0.02;
@@ -599,7 +688,7 @@ export class CockpitMesh {
         })
       );
       const boot = new THREE.Mesh(
-        this.trackGeo(new THREE.CylinderGeometry(0.055, 0.095, 0.11, 14)),
+        this.trackGeo(new THREE.CylinderGeometry(0.052, 0.09, 0.11, 14)),
         bootMat
       );
       boot.position.y = 0.085;
@@ -609,21 +698,20 @@ export class CockpitMesh {
       stickBase.add(stickPivot);
 
       const grip = new THREE.Mesh(
-        this.trackGeo(new THREE.CylinderGeometry(0.036, 0.044, 0.24, 14)),
+        this.trackGeo(new THREE.CylinderGeometry(0.036, 0.044, 0.25, 14)),
         bootMat
       );
-      grip.position.y = 0.12;
+      grip.position.y = 0.125;
       grip.rotation.x = 0.14;
       stickPivot.add(grip);
 
       const gripHead = new THREE.Mesh(
-        this.trackGeo(new THREE.BoxGeometry(0.072, 0.065, 0.092)),
+        this.trackGeo(new THREE.BoxGeometry(0.072, 0.064, 0.09)),
         bootMat
       );
-      gripHead.position.set(0, 0.24, 0.02);
+      gripHead.position.set(0, 0.25, 0.02);
       stickPivot.add(gripHead);
 
-      // Iconic red Autopilot Disconnect thumb button on sidestick head
       const apDisc = new THREE.Mesh(
         this.trackGeo(new THREE.CylinderGeometry(0.015, 0.015, 0.02, 12)),
         this.trackMat(
@@ -636,7 +724,7 @@ export class CockpitMesh {
         )
       );
       apDisc.rotation.z = Math.PI / 2;
-      apDisc.position.set(-sign * 0.038, 0.245, 0.02);
+      apDisc.position.set(-sign * 0.038, 0.255, 0.02);
       stickPivot.add(apDisc);
     };
 
@@ -645,10 +733,10 @@ export class CockpitMesh {
   }
 
   private buildAvionicsDisplays(frameMat: THREE.Material, alloyMat: THREE.Material): void {
-    // Full-width riveted aerospace upper instrument fascia (zero black gaps on left/right!)
-    const back = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(7.2, 0.82, 0.16)), frameMat);
-    back.position.set(0, 0.62, -1.9);
-    back.rotation.x = -0.1;
+    // === TIER B: Recessed Main Instrument Panel / MIP (strictly y: 0.70..1.08, ZERO overlap with Tier A or Tier C!) ===
+    const back = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(7.6, 0.56, 0.16)), frameMat);
+    back.position.set(0, 0.89, -1.82);
+    back.rotation.x = -0.08;
     this.root.add(back);
 
     const makeScreen = (
@@ -662,7 +750,7 @@ export class CockpitMesh {
     ) => {
       const group = new THREE.Group();
       const bezel = new THREE.Mesh(
-        this.trackGeo(new THREE.BoxGeometry(width + 0.06, height + 0.06, 0.045)),
+        this.trackGeo(new THREE.BoxGeometry(width + 0.05, height + 0.05, 0.045)),
         alloyMat
       );
       group.add(bezel);
@@ -678,19 +766,19 @@ export class CockpitMesh {
       group.add(screen);
 
       group.position.set(x, y, z);
-      group.rotation.x = -0.12;
+      group.rotation.x = -0.08;
       group.rotation.y = rotY;
       this.root.add(group);
     };
 
-    // Main 3 Glass Avionics Displays lifted cleanly above console lip (100% unobstructed!)
-    makeScreen(this.textures.pfdTexture, -1.36, 0.69, -1.78, 1.06, 0.4, 0.08);
-    makeScreen(this.textures.radarTexture, 0, 0.69, -1.78, 1.12, 0.4, 0);
-    makeScreen(this.textures.ecamTexture, 1.36, 0.69, -1.78, 1.06, 0.4, -0.08);
+    // All 5 Recessed MIP Displays strictly within y ∈ [0.70, 1.08], 100% unobstructed from every camera preset!
+    makeScreen(this.textures.pfdTexture, -1.21, 0.89, -1.7, 1.0, 0.34, 0.04);
+    makeScreen(this.textures.radarTexture, 0, 0.89, -1.72, 1.06, 0.34, 0);
+    makeScreen(this.textures.ecamTexture, 1.21, 0.89, -1.7, 1.0, 0.34, -0.04);
 
-    // Outer Flanking Standby Instruments filling left & right upper fascia cleanly on 16:9!
-    makeScreen(this.textures.createSideInstrumentTexture('pilot'), -2.32, 0.69, -1.68, 0.56, 0.4, 0.26);
-    makeScreen(this.textures.createSideInstrumentTexture('copilot'), 2.32, 0.69, -1.68, 0.56, 0.4, -0.26);
+    // Outer Flanking Standby Instruments cleanly beveled inside the MIP bay
+    makeScreen(this.textures.createSideInstrumentTexture('pilot'), -2.09, 0.89, -1.61, 0.54, 0.34, 0.15);
+    makeScreen(this.textures.createSideInstrumentTexture('copilot'), 2.09, 0.89, -1.61, 0.54, 0.34, -0.15);
   }
 
   private buildAttitudeInstrument(
@@ -1167,16 +1255,20 @@ export class CockpitMesh {
     alloyMat: THREE.Material,
     darkFrameMat: THREE.Material
   ): void {
+    // Strictly COPLANAR with center pedestal (y = 0, rotation.y = 0): x ∈ [-2.14, -0.98], 0.06 seam gap to center (-0.92)!
     const wing = new THREE.Group();
-    wing.position.set(-1.54, 0.02, 0.02);
-    wing.rotation.y = 0.12; // subtle ergonomic wrap-around angle!
+    wing.position.set(-1.56, 0.0, 0.02);
+    wing.rotation.y = 0;
     this.consoleDeck.add(wing);
 
-    const panel = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.16, 0.12, 1.68)), brushedMat);
+    const panel = new THREE.Mesh(
+      this.trackGeo(new RoundedBoxGeometry(1.16, 0.12, 1.68, 2, 0.018)),
+      brushedMat
+    );
     panel.position.set(0, -0.06, 0);
     wing.add(panel);
 
-    // Glowing cyan Pilot header strip
+    // Restrained Pilot header stencil
     this.addLabelPlate(wing, 'PILOT · 机长', 'RADIO / GEAR / BRAKE', '#0ea5e9', 0, -0.74, 1.08, 0.11);
 
     // VHF Radio Display + Socket
@@ -1257,15 +1349,13 @@ export class CockpitMesh {
     const coverGeo = this.trackGeo(new THREE.BoxGeometry(0.072, 0.036, 0.078));
     const redGuardMat = this.trackMat(
       new THREE.MeshPhysicalMaterial({
-        color: '#dc2626',
-        emissive: '#7f1d1d',
-        emissiveIntensity: 0.25,
-        roughness: 0.16,
-        metalness: 0.08,
+        color: '#7f1d1d',
+        roughness: 0.18,
+        metalness: 0.12,
         clearcoat: 0.9,
         clearcoatRoughness: 0.1,
         transparent: true,
-        opacity: 0.62,
+        opacity: 0.68,
       })
     );
 
@@ -1324,12 +1414,16 @@ export class CockpitMesh {
     alloyMat: THREE.Material,
     darkFrameMat: THREE.Material
   ): void {
+    // Strictly COPLANAR with center pedestal (y = 0, rotation.y = 0): x ∈ [+0.98, +2.14], 0.06 seam gap to center (+0.92)!
     const wing = new THREE.Group();
-    wing.position.set(1.54, 0.02, 0.02);
-    wing.rotation.y = -0.12;
+    wing.position.set(1.56, 0.0, 0.02);
+    wing.rotation.y = 0;
     this.consoleDeck.add(wing);
 
-    const panel = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.16, 0.12, 1.68)), brushedMat);
+    const panel = new THREE.Mesh(
+      this.trackGeo(new RoundedBoxGeometry(1.16, 0.12, 1.68, 2, 0.018)),
+      brushedMat
+    );
     panel.position.set(0, -0.06, 0);
     wing.add(panel);
 
@@ -1408,60 +1502,65 @@ export class CockpitMesh {
     alloyMat: THREE.Material,
     leatherMat: THREE.Material
   ): void {
-    // Centered & tucked slightly inward so Pilot die #1 stays 100% clear of the bottom-left HUD dock
-    this.diceTrayGroup.position.set(0, -0.07, 0.08);
-    this.diceTrayGroup.rotation.x = 0.18;
+    // Positioned cleanly FORWARD of Tier C console front lip (consoleFrontZ <= +0.04; trayBackZ >= +0.145 -> +0.105 clean gap!)
+    this.diceTrayGroup.position.set(0, -0.095, 0.325);
+    this.diceTrayGroup.rotation.x = 0.15;
     this.root.add(this.diceTrayGroup);
 
-    // Compact unified foreground flight knee-tray housing
+    // Compact unified foreground flight knee-tray housing (beveled molded bezel lip)
     const trayHousing = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(1.94, 0.09, 0.4)),
+      this.trackGeo(new RoundedBoxGeometry(1.9, 0.088, 0.36, 2, 0.014)),
       leatherMat
     );
-    trayHousing.position.set(0, -0.045, 0);
+    trayHousing.position.set(0, -0.044, 0);
     this.diceTrayGroup.add(trayHousing);
 
     // Left Pilot felt tray well (cobalt tint)
     const pilotWell = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(0.86, 0.015, 0.31)),
+      this.trackGeo(new THREE.BoxGeometry(0.84, 0.015, 0.28)),
       this.trackMat(
         new THREE.MeshStandardMaterial({
           color: '#082036',
           roughness: 0.88,
           emissive: '#075985',
-          emissiveIntensity: 0.16,
+          emissiveIntensity: 0.14,
         })
       )
     );
-    pilotWell.position.set(-0.47, 0.002, 0);
+    pilotWell.position.set(-0.46, 0.002, 0);
     this.diceTrayGroup.add(pilotWell);
 
     // Right Co-Pilot felt tray well (warm amber tint)
     const copilotWell = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(0.86, 0.015, 0.31)),
+      this.trackGeo(new THREE.BoxGeometry(0.84, 0.015, 0.28)),
       this.trackMat(
         new THREE.MeshStandardMaterial({
           color: '#2c1408',
           roughness: 0.88,
           emissive: '#9a3412',
-          emissiveIntensity: 0.16,
+          emissiveIntensity: 0.14,
         })
       )
     );
-    copilotWell.position.set(0.47, 0.002, 0);
+    copilotWell.position.set(0.46, 0.002, 0);
     this.diceTrayGroup.add(copilotWell);
 
-    // Brushed metallic front bumper trim
+    // Brushed metallic front & back bumper trim lips cleanly framing the knee tray
     const frontLip = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(1.96, 0.034, 0.032)),
+      this.trackGeo(new THREE.BoxGeometry(1.92, 0.032, 0.028)),
       alloyMat
     );
-    frontLip.position.set(0, 0.012, 0.19);
-    this.diceTrayGroup.add(frontLip);
+    frontLip.position.set(0, 0.012, 0.172);
+    const backLip = new THREE.Mesh(
+      this.trackGeo(new THREE.BoxGeometry(1.92, 0.024, 0.024)),
+      darkFrameMat
+    );
+    backLip.position.set(0, 0.009, -0.172);
+    this.diceTrayGroup.add(frontLip, backLip);
 
     // Smoked translucent polycarbonate Radio Silence Divider (clearcoat alpha — zero transmission double-render!)
     const dividerGlass = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(0.024, 0.21, 0.35)),
+      this.trackGeo(new THREE.BoxGeometry(0.024, 0.205, 0.32)),
       this.trackMat(
         new THREE.MeshPhysicalMaterial({
           color: '#0f172a',
@@ -1474,26 +1573,26 @@ export class CockpitMesh {
         })
       )
     );
-    dividerGlass.position.set(0, 0.105, 0);
+    dividerGlass.position.set(0, 0.102, 0);
     this.diceTrayGroup.add(dividerGlass);
 
     const dividerBase = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(0.052, 0.026, 0.37)),
+      this.trackGeo(new THREE.BoxGeometry(0.052, 0.026, 0.34)),
       darkFrameMat
     );
     dividerBase.position.set(0, 0.013, 0);
     this.diceTrayGroup.add(dividerBase);
 
     const dividerTopStrip = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(0.03, 0.015, 0.34)),
+      this.trackGeo(new THREE.BoxGeometry(0.03, 0.015, 0.31)),
       this.privacyStripMat
     );
-    dividerTopStrip.position.set(0, 0.214, 0);
+    dividerTopStrip.position.set(0, 0.208, 0);
     this.diceTrayGroup.add(dividerTopStrip);
 
-    // Create 4 dice anchor slots for Pilot (left) and 4 for Co-Pilot (right), centered cleanly clear of corner HUDs
-    const pilotXs = [-0.76, -0.56, -0.36, -0.16];
-    const copilotXs = [0.16, 0.36, 0.56, 0.76];
+    // Create 4 dice anchor slots for Pilot (left) and 4 for Co-Pilot (right), centered cleanly inside wells
+    const pilotXs = [-0.74, -0.55, -0.36, -0.17];
+    const copilotXs = [0.17, 0.36, 0.55, 0.74];
 
     for (const x of pilotXs) {
       const anchor = new THREE.Object3D();
@@ -1654,6 +1753,84 @@ export class CockpitMesh {
     return true;
   }
 
+  /** Returns live world position of the Airbus sidestick handle grip for 3D crew IK. */
+  public getSidestickGripWorldPos(role: Role, outPos: THREE.Vector3): boolean {
+    const stick = role === 'pilot' ? this.leftSidestick : this.rightSidestick;
+    stick.updateWorldMatrix(true, false);
+    outPos.set(0, 0.21, 0.02);
+    stick.localToWorld(outPos);
+    return true;
+  }
+
+  /** Returns live world position of the physical cockpit switch/throttle/lever/mug linked to `slotId`. */
+  public getControlOperateWorldPos(slotId: SlotId, outPos: THREE.Vector3): boolean {
+    if (slotId === 'engine_pilot') {
+      this.throttleLeft.updateWorldMatrix(true, false);
+      outPos.set(0, 0.215, 0);
+      this.throttleLeft.localToWorld(outPos);
+      return true;
+    }
+    if (slotId === 'engine_copilot') {
+      this.throttleRight.updateWorldMatrix(true, false);
+      outPos.set(0, 0.215, 0);
+      this.throttleRight.localToWorld(outPos);
+      return true;
+    }
+    if (slotId === 'gear_1' || slotId === 'gear_2' || slotId === 'gear_3') {
+      const idx = slotId === 'gear_1' ? 0 : slotId === 'gear_2' ? 1 : 2;
+      const rig = this.gearRigs[idx];
+      if (rig) {
+        rig.pivot.updateWorldMatrix(true, false);
+        outPos.set(0, 0.075, 0);
+        rig.pivot.localToWorld(outPos);
+        return true;
+      }
+    }
+    if (slotId === 'brake_1' || slotId === 'brake_2' || slotId === 'brake_3') {
+      const idx = slotId === 'brake_1' ? 0 : slotId === 'brake_2' ? 1 : 2;
+      const rig = this.brakeRigs[idx];
+      if (rig) {
+        rig.togglePivot.updateWorldMatrix(true, false);
+        outPos.set(0, 0.055, 0);
+        rig.togglePivot.localToWorld(outPos);
+        return true;
+      }
+    }
+    if (slotId === 'flap_1' || slotId === 'flap_2' || slotId === 'flap_3' || slotId === 'flap_4') {
+      const idx =
+        slotId === 'flap_1' ? 0 : slotId === 'flap_2' ? 1 : slotId === 'flap_3' ? 2 : 3;
+      const rig = this.flapRigs[idx];
+      if (rig) {
+        rig.lever.updateWorldMatrix(true, false);
+        outPos.set(0, 0.075, 0);
+        rig.lever.localToWorld(outPos);
+        return true;
+      }
+    }
+    if (slotId === 'coffee_1' || slotId === 'coffee_2' || slotId === 'coffee_3') {
+      const idx = slotId === 'coffee_1' ? 0 : slotId === 'coffee_2' ? 1 : 2;
+      const mug = this.coffeeMugs[idx];
+      if (mug) {
+        mug.group.updateWorldMatrix(true, false);
+        outPos.set(0, 0.085, 0);
+        mug.group.localToWorld(outPos);
+        return true;
+      }
+    }
+    const visual = this.slotVisuals.get(slotId);
+    if (!visual) return false;
+    visual.dieAnchor.getWorldPosition(outPos);
+    return true;
+  }
+
+  /** Returns live world position of the amber Reroll pushbutton cap. */
+  public getRerollWorldPos(outPos: THREE.Vector3): boolean {
+    this.rerollCap.updateWorldMatrix(true, false);
+    outPos.set(0, 0.035, 0);
+    this.rerollCap.localToWorld(outPos);
+    return true;
+  }
+
   public setHoveredSlot(slotId: SlotId | null): void {
     this.hoveredSlotId = slotId;
   }
@@ -1666,14 +1843,77 @@ export class CockpitMesh {
     this.rerollPressAnim = 1.0;
   }
 
+  private applyAreaHighlightFrames(area: TutorialHighlightArea | null): void {
+    for (const f of this.areaFrames) {
+      f.visible = false;
+      f.parent?.remove(f);
+    }
+    if (!area) return;
+
+    const placeOnConsole = (
+      idx: number,
+      x: number,
+      z: number,
+      w: number,
+      d: number,
+      rotY = 0
+    ) => {
+      const frame = this.areaFrames[idx];
+      if (!frame) return;
+      this.consoleDeck.add(frame);
+      frame.position.set(x, 0.038, z);
+      frame.rotation.set(0, rotY, 0);
+      frame.scale.set(w, 1, d);
+      frame.visible = true;
+    };
+
+    switch (area) {
+      case 'flight_strip': {
+        // Highlight the upper 3 main MIP glass displays (PFD + ND Radar + ECAM)
+        const frame = this.areaFrames[0];
+        this.root.add(frame);
+        frame.position.set(0, 0.89, -1.66);
+        frame.rotation.set(Math.PI / 2 - 0.08, 0, 0);
+        frame.scale.set(3.56, 1, 0.44);
+        frame.visible = true;
+        break;
+      }
+      case 'axis':
+        placeOnConsole(0, 0, -0.45, 1.66, 0.56);
+        break;
+      case 'engines':
+        placeOnConsole(0, 0, 0.05, 1.66, 0.54);
+        break;
+      case 'radio':
+        placeOnConsole(0, -1.56, -0.5, 1.08, 0.34, 0);
+        placeOnConsole(1, 1.56, -0.46, 1.08, 0.48, 0);
+        break;
+      case 'gear_flaps_brakes':
+        placeOnConsole(0, -1.56, 0.3, 1.12, 1.04, 0);
+        placeOnConsole(1, 1.56, 0.36, 1.12, 0.96, 0);
+        break;
+      case 'coffee_reroll':
+        placeOnConsole(0, 0, 0.54, 1.66, 0.48);
+        break;
+    }
+  }
+
   public syncState(
     state: ClientGameState | null,
     scenario: AirportScenario,
     legalSlots: SlotId[],
-    recommendedSlotId: SlotId | null = null
+    recommendedSlotId: SlotId | null = null,
+    tutorialHighlightArea: TutorialHighlightArea | null = null
   ): void {
     const legalSet = new Set<SlotId>(legalSlots);
     const isPlaying = Boolean(state && state.phase !== 'lobby');
+
+    // Update 6-station Cockpit Instrument Tour area highlight frames
+    const nextArea = isPlaying ? tutorialHighlightArea : null;
+    if (nextArea !== this.tutorialHighlightArea) {
+      this.tutorialHighlightArea = nextArea;
+      this.applyAreaHighlightFrames(nextArea);
+    }
 
     // Attach pooled emerald tutorial spotlight beacon directly onto the target slot's socketGroup
     const nextRec = isPlaying && recommendedSlotId && this.slotVisuals.has(recommendedSlotId) ? recommendedSlotId : null;
@@ -1827,16 +2067,16 @@ export class CockpitMesh {
     this.leftSidestick.rotation.z = stickRoll;
     this.rightSidestick.rotation.z = stickRoll;
 
-    // Master Warning & Caution HDR strobes + bezel pulse
+    // Master Warning & Caution HDR strobes + restrained anodized Attitude bezel (glows ONLY on danger!)
     if (this.warningActive) {
       const pulse = 0.55 + 0.45 * Math.sin(elapsed * 9.5);
       this.warningLedMat.emissiveIntensity = 1.2 + pulse * 4.2;
       this.cautionLedMat.emissiveIntensity = 1.0 + (1 - pulse) * 3.0;
-      this.attitudeBezelMat.emissiveIntensity = 1.0 + pulse * 2.4;
+      this.attitudeBezelMat.emissiveIntensity = 0.9 + pulse * 2.2;
     } else {
-      this.warningLedMat.emissiveIntensity = THREE.MathUtils.lerp(this.warningLedMat.emissiveIntensity, 0.32, smooth);
-      this.cautionLedMat.emissiveIntensity = THREE.MathUtils.lerp(this.cautionLedMat.emissiveIntensity, 0.35, smooth);
-      this.attitudeBezelMat.emissiveIntensity = THREE.MathUtils.lerp(this.attitudeBezelMat.emissiveIntensity, 0.72, smooth);
+      this.warningLedMat.emissiveIntensity = THREE.MathUtils.lerp(this.warningLedMat.emissiveIntensity, 0.16, smooth);
+      this.cautionLedMat.emissiveIntensity = THREE.MathUtils.lerp(this.cautionLedMat.emissiveIntensity, 0.18, smooth);
+      this.attitudeBezelMat.emissiveIntensity = THREE.MathUtils.lerp(this.attitudeBezelMat.emissiveIntensity, 0.06, smooth);
     }
 
     // 2. Dual engine throttle levers
@@ -1904,8 +2144,13 @@ export class CockpitMesh {
       this.rerollCapMat.color.set('#57534e');
     }
 
-    // 7. Interactive Slot Highlight Rings (Tutorial emerald spotlight + HDR legal pulse + hover surge)
+    // 7. Interactive Slot Highlight Rings (Tutorial area frames + emerald spotlight + HDR legal pulse + hover surge)
     const fastPulse = 0.55 + 0.45 * Math.sin(elapsed * 5.6);
+    if (this.tutorialHighlightArea !== null) {
+      const aPulse = 0.5 + 0.5 * Math.sin(elapsed * 4.8);
+      this.areaHighlightMat.emissiveIntensity = 1.9 + aPulse * 1.6;
+      this.areaHighlightMat.opacity = 0.65 + aPulse * 0.32;
+    }
     if (this.tutorialBeaconGroup.visible) {
       const bPulse = 0.5 + 0.5 * Math.sin(elapsed * 5.2);
       this.tutorialFrameMat.emissiveIntensity = 2.2 + bPulse * 1.6;
@@ -1943,11 +2188,11 @@ export class CockpitMesh {
         vis.ringMesh.scale.setScalar(THREE.MathUtils.lerp(vis.ringMesh.scale.x, targetSc, smooth));
         vis.ringMesh.position.y = isHovered ? 0.032 : 0.024;
       } else if (vis.isMandatoryEmpty) {
-        const warnPulse = 0.5 + 0.5 * Math.sin(elapsed * 3.2);
-        vis.ringMat.color.set('#fbbf24');
-        vis.ringMat.emissive.set('#f59e0b');
-        vis.ringMat.emissiveIntensity = 0.55 + warnPulse * 0.85;
-        vis.ringMat.opacity = 0.55 + warnPulse * 0.25;
+        const warnPulse = 0.5 + 0.5 * Math.sin(elapsed * 2.8);
+        vis.ringMat.color.set('#b45309');
+        vis.ringMat.emissive.set('#d97706');
+        vis.ringMat.emissiveIntensity = 0.18 + warnPulse * 0.38;
+        vis.ringMat.opacity = 0.45 + warnPulse * 0.2;
         vis.ringMesh.scale.setScalar(THREE.MathUtils.lerp(vis.ringMesh.scale.x, 1.0, smooth));
         vis.ringMesh.position.y = 0.022;
       } else if (isHovered) {
@@ -1958,10 +2203,11 @@ export class CockpitMesh {
         vis.ringMesh.scale.setScalar(THREE.MathUtils.lerp(vis.ringMesh.scale.x, 1.06, smooth));
         vis.ringMesh.position.y = 0.024;
       } else {
-        vis.ringMat.color.copy(vis.accentColor);
-        vis.ringMat.emissive.copy(vis.accentColor);
-        vis.ringMat.emissiveIntensity = vis.isOccupied ? 0.45 : 0.24;
-        vis.ringMat.opacity = vis.isOccupied ? 0.6 : 0.42;
+        // Restrained dark anodized machined socket chamfer when idle (reserve vivid glow for active/legal/hovered!)
+        vis.ringMat.color.set('#2a3545');
+        vis.ringMat.emissive.set('#0f1722');
+        vis.ringMat.emissiveIntensity = 0.03;
+        vis.ringMat.opacity = vis.isOccupied ? 0.55 : 0.35;
         vis.ringMesh.scale.setScalar(THREE.MathUtils.lerp(vis.ringMesh.scale.x, 1.0, smooth));
         vis.ringMesh.position.y = 0.022;
       }

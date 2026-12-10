@@ -90,6 +90,18 @@ select {
   width: 100% !important;
   height: 100% !important;
 }
+/* Subtle zero-cost optical lens vignette framing the 3D cockpit viewport */
+.cockpit-3d-viewport::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 86% 82% at 50% 48%,
+    transparent 60%,
+    rgba(3, 6, 10, 0.34) 100%
+  );
+}
 
 .webgl-fallback-banner {
   position: absolute;
@@ -1831,6 +1843,84 @@ select {
   background: rgba(16, 185, 129, 0.24);
   border-color: rgba(52, 211, 153, 0.65);
   color: #a7f3d0;
+}
+
+/* 6-Station Cockpit Instrument Tour */
+.tour-coach-anchor {
+  width: 344px;
+}
+.tour-step-pills {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 3px;
+}
+.tour-step-pill {
+  padding: 3px 5px;
+  border-radius: 2px;
+  border: 1px solid var(--hairline);
+  background: rgba(14, 18, 25, 0.85);
+  color: var(--bone-dim);
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: center;
+  transition: all 0.12s ease;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tour-step-pill:hover {
+  border-color: var(--hairline-hi);
+  color: var(--bone);
+}
+.tour-step-pill.visited {
+  border-color: rgba(52, 211, 153, 0.4);
+  color: #86efac;
+  background: rgba(14, 46, 30, 0.55);
+}
+.tour-step-pill.active {
+  border-color: #34d399;
+  color: #ecfdf5;
+  background: rgba(16, 185, 129, 0.34);
+  box-shadow: 0 0 10px rgba(52, 211, 153, 0.3);
+}
+.tour-external-cta {
+  width: 100%;
+  padding: 6px 10px;
+}
+.tour-nav-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--hairline);
+}
+
+/* 3rd-Person External Airliner Camera Hint Pill */
+.external-cam-hint-anchor {
+  position: fixed;
+  bottom: 132px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  pointer-events: auto;
+  max-width: calc(100vw - 32px);
+}
+.external-cam-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  border-radius: 3px;
+  background: rgba(8, 12, 18, 0.88);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  border-left: 3px solid var(--pilot);
+  color: var(--bone);
+  font-size: 11.5px;
+  font-weight: 600;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+  white-space: nowrap;
 }
 
 /* ================== RESPONSIVE FALLBACK ================== */
