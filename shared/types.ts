@@ -1,5 +1,7 @@
 export type Role = 'pilot' | 'copilot';
 
+export type WeatherType = 'clear' | 'rain' | 'storm' | 'snow' | 'fog';
+
 export type GamePhase =
   | 'lobby'
   | 'strategy'
@@ -92,6 +94,7 @@ export interface PlayerInfo {
 export interface GameState {
   roomCode: string;
   scenarioId: string;
+  weather: WeatherType;
   phase: GamePhase;
   round: number; // 1..7
   altitude: number; // 6000..0

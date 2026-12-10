@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { ClientGameState, SlotId } from '../../../shared/types';
+import type { ClientGameState, SlotId, WeatherType } from '../../../shared/types';
 import type { SoundCueEvent } from '../hooks/useGameSocket';
 import {
   CockpitScene,
@@ -18,6 +18,7 @@ export interface PerfInfo {
 interface CockpitViewportProps {
   gameState: ClientGameState | null;
   previewScenarioId: string;
+  weather: WeatherType;
   selectedDieId: string | null;
   coffeeDelta: number;
   legalSlots: SlotId[];
@@ -32,11 +33,13 @@ interface CockpitViewportProps {
   onHoverSlot: (info: HoverSlotInfo | null) => void;
   onClickReroll: () => void;
   onPerfInfo?: (info: PerfInfo) => void;
+  onThunder?: () => void;
 }
 
 const CockpitViewportInner: React.FC<CockpitViewportProps> = ({
   gameState,
   previewScenarioId,
+  weather,
   selectedDieId,
   coffeeDelta,
   legalSlots,
@@ -51,6 +54,7 @@ const CockpitViewportInner: React.FC<CockpitViewportProps> = ({
   onHoverSlot,
   onClickReroll,
   onPerfInfo,
+  onThunder,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<CockpitScene | null>(null);
@@ -64,6 +68,7 @@ const CockpitViewportInner: React.FC<CockpitViewportProps> = ({
     onHoverSlot,
     onClickReroll,
     onPerfInfo,
+    onThunder,
   });
   callbacksRef.current = {
     onSelectDie,
@@ -71,6 +76,7 @@ const CockpitViewportInner: React.FC<CockpitViewportProps> = ({
     onHoverSlot,
     onClickReroll,
     onPerfInfo,
+    onThunder,
   };
 
   useEffect(() => {
@@ -85,6 +91,7 @@ const CockpitViewportInner: React.FC<CockpitViewportProps> = ({
         onHoverSlot: (info) => callbacksRef.current.onHoverSlot(info),
         onClickReroll: () => callbacksRef.current.onClickReroll(),
         onPerfInfo: (info) => callbacksRef.current.onPerfInfo?.(info),
+        onThunder: () => callbacksRef.current.onThunder?.(),
       });
       if (initialQualityRef.current !== null) {
         instance.setQuality(initialQualityRef.current);
@@ -110,6 +117,7 @@ const CockpitViewportInner: React.FC<CockpitViewportProps> = ({
     scene.updateState({
       gameState,
       previewScenarioId,
+      weather,
       selectedDieId,
       coffeeDelta,
       legalSlots,
@@ -120,6 +128,7 @@ const CockpitViewportInner: React.FC<CockpitViewportProps> = ({
   }, [
     gameState,
     previewScenarioId,
+    weather,
     selectedDieId,
     coffeeDelta,
     legalSlots,

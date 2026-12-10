@@ -5,7 +5,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { DEFAULT_SCENARIO_ID, getScenarioById } from '../../../shared/airports';
-import type { ClientGameState, Role, SlotId, SoundCue } from '../../../shared/types';
+import type { ClientGameState, Role, SlotId, SoundCue, WeatherType } from '../../../shared/types';
 import { Aircraft3D } from './aircraft3d';
 import { CockpitMesh, type TutorialHighlightArea } from './cockpitMesh';
 import { CrewManager } from './crew3d';
@@ -35,11 +35,13 @@ export interface CockpitSceneCallbacks {
   onHoverSlot?: (info: HoverSlotInfo | null) => void;
   onClickReroll?: () => void;
   onPerfInfo?: (info: PerfInfo) => void;
+  onThunder?: () => void;
 }
 
 export interface CockpitSceneViewState {
   gameState: ClientGameState | null;
   previewScenarioId?: string;
+  weather?: WeatherType;
   selectedDieId: string | null;
   coffeeDelta: number;
   legalSlots: SlotId[];
@@ -136,6 +138,7 @@ export class CockpitScene {
   // Dynamic cockpit lighting rig
   private sunKeyLight: THREE.DirectionalLight | null = null;
   private skyFillLight: THREE.HemisphereLight | null = null;
+  private overheadDeckLight: THREE.PointLight | null = null;
   private emergencyLight: THREE.PointLight | null = null;
 
   // Quality & adaptive FPS telemetry
@@ -166,13 +169,14 @@ export class CockpitScene {
   private currentFov = 48;
   private desiredFov = 48;
 
-  // 3rd-person External Airliner Chase Camera drag-orbit state
+  // 3rd-person External Grand Regional Museum Diorama / Airliner Chase Camera drag-orbit state
   private desiredExternalYaw = 0.44;
-  private desiredExternalPitch = 0.22;
-  private desiredExternalDist = 11.4;
+  private desiredExternalPitch = 0.36;
+  private desiredExternalDist = 104.0;
   private currentExternalYaw = 0.44;
-  private currentExternalPitch = 0.22;
-  private currentExternalDist = 11.4;
+  private currentExternalPitch = 0.36;
+  private currentExternalDist = 104.0;
+  private lastWasLobby = true;
   private isDraggingOrbit = false;
   private dragLastX = 0;
   private dragLastY = 0;
@@ -291,15 +295,15 @@ export class CockpitScene {
     this.container.appendChild(canvas);
     this.renderer = renderer;
 
-    // Scene, Exponential Aerial Fog & Camera
+    // Scene, Restrained Nocturnal Gallery Fog & Camera
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#091322');
-    this.sceneFog = new THREE.FogExp2('#4a4a58', 0.0068);
+    scene.background = new THREE.Color('#040814');
+    this.sceneFog = new THREE.FogExp2('#071022', 0.0034);
     scene.fog = this.sceneFog;
-    scene.environmentIntensity = 1.05;
+    scene.environmentIntensity = 1.1;
     this.scene = scene;
 
-    const camera = new THREE.PerspectiveCamera(48, width / height, 0.08, 360);
+    const camera = new THREE.PerspectiveCamera(48, width / height, 0.08, 520);
     camera.position.copy(this.camPos);
     camera.lookAt(this.camTarget);
     this.camera = camera;
@@ -307,7 +311,7 @@ export class CockpitScene {
     // Textures & Subsystems (16x anisotropic filtering keeps 40-deg sloped cockpit labels & MIP displays razor-sharp!)
     const maxAniso = Math.min(16, renderer.capabilities.getMaxAnisotropy());
     this.textures = new CockpitTextureBank(maxAniso);
-    this.world = new WorldEnvironment(this.textures);
+    this.world = new WorldEnvironment(this.textures, () => this.callbacks.onThunder?.());
     this.cockpit = new CockpitMesh(this.textures);
     this.dice = new DiceManager(this.textures, this.cockpit);
     this.crew = new CrewManager(this.cockpit, this.dice);
@@ -395,9 +399,10 @@ export class CockpitScene {
     this.sunKeyLight = sunKey;
 
     // Gentle warm overhead cabin reading lamp (keeps both Pilot & Co-Pilot wings + reaching 3D hands crisp while preserving shadow depth!)
-    const overheadDeckLight = new THREE.PointLight('#f5eadc', 0.86, 14, 1.35);
+    const overheadDeckLight = new THREE.PointLight('#f8ebd8', 1.08, 14, 1.3);
     overheadDeckLight.position.set(0, 2.55, 1.45);
     scene.add(overheadDeckLight);
+    this.overheadDeckLight = overheadDeckLight;
 
     // Subtle Pilot left / Co-Pilot right rim fill
     const pilotAccent = new THREE.PointLight('#38bdf8', 0.55, 6.0, 1.6);
@@ -538,7 +543,8 @@ export class CockpitScene {
       this.sunKeyLight.color.copy(this.world.getSunColor()).lerp(WHITE_COLOR, 0.35);
     }
     if (this.skyFillLight) {
-      this.skyFillLight.color.copy(this.world.getHorizonColor()).lerp(SKY_TINT_COLOR, 0.55);
+      // Keep interior flight deck & metallic airliner cleanly modeled against the deep midnight gallery void
+      this.skyFillLight.color.copy(this.world.getHorizonColor()).lerp(SKY_TINT_COLOR, 0.72);
     }
   }
 
@@ -552,6 +558,17 @@ export class CockpitScene {
     }
     if (this.aircraft) this.aircraft.root.visible = isExternal;
     this.world?.setExternalView(isExternal);
+
+    // Balance warm-vs-cool gallery lighting: cooler restrained moonlight key outside so warm diorama floodlights & neon pop!
+    if (this.sunKeyLight) {
+      this.sunKeyLight.intensity = isExternal ? 1.25 : 2.55;
+    }
+    if (this.skyFillLight) {
+      this.skyFillLight.intensity = isExternal ? 0.52 : 0.64;
+    }
+    if (this.overheadDeckLight) {
+      this.overheadDeckLight.intensity = isExternal ? 0 : 1.08;
+    }
 
     if (isExternal) {
       // Clear any active interior hover tooltip when switching to 3rd-person airliner view
@@ -579,7 +596,7 @@ export class CockpitScene {
     const scenario = getScenarioById(scenarioId);
 
     this.textures?.updateAvionicsDisplays(gs, scenario);
-    this.world?.syncState(gs, scenario);
+    this.world?.syncState(gs, scenario, this.viewState.weather);
     this.cockpit?.syncState(
       gs,
       scenario,
@@ -609,10 +626,29 @@ export class CockpitScene {
     const roleBias = yourRole === 'pilot' ? -0.11 : 0.11;
 
     if (this.cameraPreset === 'external') {
-      // External chase camera is driven smoothly by spherical orbit parameters in animate()
-      this.desiredFov = 46;
+      // Snap cleanly between Lobby Grand Regional Diorama Showcase and In-Flight Glideslope Chase Camera
+      if (isLobby !== this.lastWasLobby) {
+        this.lastWasLobby = isLobby;
+        if (isLobby) {
+          this.desiredExternalYaw = 0.44;
+          this.desiredExternalPitch = 0.36;
+          this.desiredExternalDist = 104.0;
+          this.currentExternalYaw = 0.44;
+          this.currentExternalPitch = 0.36;
+          this.currentExternalDist = 104.0;
+        } else {
+          this.desiredExternalYaw = 0.56;
+          this.desiredExternalPitch = 0.25;
+          this.desiredExternalDist = 22.0;
+          this.currentExternalYaw = 0.56;
+          this.currentExternalPitch = 0.25;
+          this.currentExternalDist = 22.0;
+        }
+      }
+      this.desiredFov = isLobby ? 44 : 46;
       return;
     }
+    this.lastWasLobby = isLobby;
 
     if (isLobby) {
       // Hero title cruise framing: panoramic windshield + clean 3-tier cockpit + seated 3D crew!
@@ -668,13 +704,26 @@ export class CockpitScene {
     this.cameraPreset = preset;
     if (this.disposed) return;
     if (preset === 'external' && prev !== 'external') {
-      // Snap default heroic 3/4 rear-upper-right chase angle cleanly on entry
-      this.desiredExternalYaw = 0.44;
-      this.desiredExternalPitch = 0.22;
-      this.desiredExternalDist = 11.4;
-      this.currentExternalYaw = 0.44;
-      this.currentExternalPitch = 0.22;
-      this.currentExternalDist = 11.4;
+      const gs = this.viewState.gameState;
+      const isLobby = !gs || gs.phase === 'lobby';
+      this.lastWasLobby = isLobby;
+      if (isLobby) {
+        // Grand Regional Museum Diorama Showcase framing full 112x130 walnut plinth, Mt Fuji / Thames / Fjord, brass plaque & approaching jet!
+        this.desiredExternalYaw = 0.44;
+        this.desiredExternalPitch = 0.36;
+        this.desiredExternalDist = 104.0;
+        this.currentExternalYaw = 0.44;
+        this.currentExternalPitch = 0.36;
+        this.currentExternalDist = 104.0;
+      } else {
+        // Hero 3/4 side-rear glideslope chase angle showing high airborne CAD jet + glowing ILS path + grand regional diorama below!
+        this.desiredExternalYaw = 0.56;
+        this.desiredExternalPitch = 0.25;
+        this.desiredExternalDist = 22.0;
+        this.currentExternalYaw = 0.56;
+        this.currentExternalPitch = 0.25;
+        this.currentExternalDist = 22.0;
+      }
     }
     this.syncViewModeVisibility();
     this.updateCameraTargets();
@@ -753,10 +802,14 @@ export class CockpitScene {
 
   private readonly handleWheel = (ev: WheelEvent): void => {
     if (this.cameraPreset !== 'external') return;
+    const gs = this.viewState.gameState;
+    const isLobby = !gs || gs.phase === 'lobby';
+    const minDist = isLobby ? 18.0 : 8.0;
+    const maxDist = isLobby ? 165.0 : 145.0;
     this.desiredExternalDist = THREE.MathUtils.clamp(
-      this.desiredExternalDist + ev.deltaY * 0.008,
-      7.4,
-      17.0
+      this.desiredExternalDist + ev.deltaY * (isLobby ? 0.055 : 0.032),
+      minDist,
+      maxDist
     );
   };
 
@@ -1009,10 +1062,17 @@ export class CockpitScene {
       this.processHoverRaycast();
     }
 
-    // 1. Update World, Exponential Fog & Active Interior / Exterior Subsystems
+    // 1. Update World, Exponential Fog, Storm Lightning Flash & Active Interior / Exterior Subsystems
     this.world?.update(dt, this.elapsed);
     if (this.sceneFog && this.world) {
-      this.sceneFog.color.lerp(this.world.getFogColor(), 1 - Math.exp(-dt / 0.42));
+      const fogLerp = 1 - Math.exp(-dt / 0.35);
+      this.sceneFog.color.lerp(this.world.getFogColor(), fogLerp);
+      this.sceneFog.density = THREE.MathUtils.lerp(this.sceneFog.density, this.world.getFogDensity(), fogLerp);
+    }
+    if (this.sunKeyLight && this.world) {
+      const baseKey = isExternal ? 1.25 : 2.55;
+      const flash = this.world.getLightningIntensity();
+      this.sunKeyLight.intensity = baseKey + flash * 2.6;
     }
 
     let diceMoving = false;
@@ -1062,14 +1122,32 @@ export class CockpitScene {
       this.currentExternalPitch = THREE.MathUtils.lerp(this.currentExternalPitch, this.desiredExternalPitch, orbitDamp);
       this.currentExternalDist = THREE.MathUtils.lerp(this.currentExternalDist, this.desiredExternalDist, orbitDamp);
 
+      // Gentle slow museum-gallery orbit sway in Lobby (pauses immediately when user drags!)
+      const gallerySway = isLobby && !this.isDraggingOrbit ? Math.sin(this.elapsed * 0.16) * 0.055 : 0;
+      const yaw = this.currentExternalYaw + gallerySway;
       const cosP = Math.cos(this.currentExternalPitch);
-      const cx = Math.sin(this.currentExternalYaw) * cosP * this.currentExternalDist;
-      const cy = Math.sin(this.currentExternalPitch) * this.currentExternalDist + 0.65;
-      const cz = Math.cos(this.currentExternalYaw) * cosP * this.currentExternalDist;
 
-      this.camera.position.set(cx + shakeX, cy + this.impulseY + shakeY, cz + this.impulseZ);
-      // Aim slightly ahead of aircraft nose so both the 3D jet AND the glowing runway/tower ahead frame together!
-      this.camera.lookAt(0, 0.15, -1.35);
+      if (isLobby) {
+        // Pivot biased cleanly left (-16.0) so the ENTIRE Grand Regional Walnut Box (Mt Fuji / Thames / Fjord / Airport / Brass Plaque & Jet) frames right of Lobby card!
+        const pivotX = -16.0;
+        const pivotY = -7.2;
+        const pivotZ = -56.0;
+        const cx = pivotX + Math.sin(yaw) * cosP * this.currentExternalDist;
+        const cy = pivotY + Math.sin(this.currentExternalPitch) * this.currentExternalDist;
+        const cz = pivotZ + Math.cos(yaw) * cosP * this.currentExternalDist;
+        this.camera.position.set(cx + shakeX, cy + this.impulseY + shakeY, cz + this.impulseZ);
+        this.camera.lookAt(pivotX, pivotY, pivotZ);
+      } else {
+        // Orbit around approaching airliner + glideslope corridor so high altitude & distance to runway read unmistakably!
+        const pivotX = 0.0;
+        const pivotY = -2.0;
+        const pivotZ = -6.5;
+        const cx = pivotX + Math.sin(yaw) * cosP * this.currentExternalDist;
+        const cy = pivotY + Math.sin(this.currentExternalPitch) * this.currentExternalDist + 1.4;
+        const cz = pivotZ + Math.cos(yaw) * cosP * this.currentExternalDist;
+        this.camera.position.set(cx + shakeX, cy + this.impulseY + shakeY, cz + this.impulseZ);
+        this.camera.lookAt(0.0, -2.2, -10.0);
+      }
     } else if (this.camera) {
       const ptrDamp = 1 - Math.exp(-dt / 0.18);
       this.smoothPointerX = THREE.MathUtils.lerp(this.smoothPointerX, this.pointerNdcX, ptrDamp);

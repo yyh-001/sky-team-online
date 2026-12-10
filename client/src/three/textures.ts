@@ -129,6 +129,16 @@ export class CockpitTextureBank {
   public readonly creviceAoMap: THREE.CanvasTexture;
   public readonly apronAlphaMap: THREE.CanvasTexture;
 
+  // Rainy-Night Museum Miniature Airport Diorama textures
+  public readonly walnutWoodMap: THREE.CanvasTexture;
+  public readonly walnutWoodBump: THREE.CanvasTexture;
+  public readonly wetAsphaltMap: THREE.CanvasTexture;
+  public readonly wetAsphaltRoughness: THREE.CanvasTexture;
+  public readonly wetReflectionStreakMap: THREE.CanvasTexture;
+  public readonly rippleRingMap: THREE.CanvasTexture;
+  public readonly terminalInteriorMap: THREE.CanvasTexture;
+  public readonly hazardPoleStripeMap: THREE.CanvasTexture;
+
   // Photorealistic exterior panoramas, aerial satellite maps & aerospace riveted aluminum skin
   public readonly skyDuskPanoramaMap: THREE.CanvasTexture;
   public readonly skyAuroraPanoramaMap: THREE.CanvasTexture;
@@ -148,6 +158,8 @@ export class CockpitTextureBank {
   private disposed = false;
 
   private readonly diceFaceCache = new Map<string, THREE.CanvasTexture>();
+  private readonly brassPlaqueCache = new Map<string, THREE.CanvasTexture>();
+  private readonly terminalSignCache = new Map<string, THREE.CanvasTexture>();
 
   // Dynamic glass avionics canvases
   public readonly pfdTexture: THREE.CanvasTexture;
@@ -194,6 +206,17 @@ export class CockpitTextureBank {
     this.airportConcreteMap = this.createAirportConcreteTexture();
     this.creviceAoMap = this.createCreviceAoTexture();
     this.apronAlphaMap = this.createApronAlphaTexture();
+
+    const walnut = this.createWalnutWoodTextures();
+    this.walnutWoodMap = walnut.map;
+    this.walnutWoodBump = walnut.bump;
+    const wetAsphalt = this.createWetAsphaltTextures();
+    this.wetAsphaltMap = wetAsphalt.map;
+    this.wetAsphaltRoughness = wetAsphalt.roughness;
+    this.wetReflectionStreakMap = this.createWetReflectionStreakTexture();
+    this.rippleRingMap = this.createRippleRingTexture();
+    this.terminalInteriorMap = this.createTerminalInteriorTexture();
+    this.hazardPoleStripeMap = this.createHazardPoleStripeTexture();
 
     this.skyDuskPanoramaMap = this.createSkyPanoramaFallback(false);
     this.skyAuroraPanoramaMap = this.createSkyPanoramaFallback(true);
@@ -2050,6 +2073,423 @@ export class CockpitTextureBank {
     return this.aerialCityDuskMap;
   }
 
+  private createWalnutWoodTextures(): { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
+    const w = 512;
+    const h = 256;
+    const [canvas, ctx] = makeCanvas(w, h);
+    const [bCanvas, bCtx] = makeCanvas(w, h);
+
+    const baseGrad = ctx.createLinearGradient(0, 0, 0, h);
+    baseGrad.addColorStop(0, '#5a3b22');
+    baseGrad.addColorStop(0.5, '#462d18');
+    baseGrad.addColorStop(1, '#2f1d0f');
+    ctx.fillStyle = baseGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    bCtx.fillStyle = '#808080';
+    bCtx.fillRect(0, 0, w, h);
+
+    let seed = 3191;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    // Horizontal brushed museum walnut grain fibers
+    for (let y = 0; y < h; y += 2) {
+      const wave = Math.sin(y * 0.09) * 0.5 + Math.cos(y * 0.23) * 0.5;
+      const dark = rand() > 0.45;
+      ctx.strokeStyle = dark
+        ? `rgba(24, 13, 6, ${0.14 + Math.abs(wave) * 0.16})`
+        : `rgba(148, 102, 58, ${0.08 + Math.abs(wave) * 0.12})`;
+      ctx.lineWidth = 1 + rand() * 1.8;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.bezierCurveTo(w * 0.33, y + wave * 3.5, w * 0.66, y - wave * 3.0, w, y);
+      ctx.stroke();
+
+      const bv = Math.round(128 + (dark ? -26 : 22) * (0.5 + Math.abs(wave) * 0.5));
+      bCtx.strokeStyle = `rgb(${bv},${bv},${bv})`;
+      bCtx.lineWidth = 1.4;
+      bCtx.beginPath();
+      bCtx.moveTo(0, y);
+      bCtx.lineTo(w, y);
+      bCtx.stroke();
+    }
+
+    const map = this.registerTexture(new THREE.CanvasTexture(canvas), true);
+    const bump = this.registerTexture(new THREE.CanvasTexture(bCanvas), false);
+    map.wrapS = bump.wrapS = THREE.RepeatWrapping;
+    map.wrapT = bump.wrapT = THREE.RepeatWrapping;
+    map.repeat.set(3, 1);
+    bump.repeat.set(3, 1);
+    return { map, bump };
+  }
+
+  private createWetAsphaltTextures(): { map: THREE.CanvasTexture; roughness: THREE.CanvasTexture } {
+    const size = 512;
+    const [canvas, ctx] = makeCanvas(size, size);
+    const [rCanvas, rCtx] = makeCanvas(size, size);
+
+    // Sleek uniform rain-soaked midnight-navy charcoal asphalt base (matches ref-c5a4c211 — ZERO polka-dot puddles!)
+    ctx.fillStyle = '#0d1522';
+    ctx.fillRect(0, 0, size, size);
+
+    // Smooth glossy wet asphalt roughness (~0.32 = rgb(82,82,82), tight low-contrast wet sheen!)
+    rCtx.fillStyle = 'rgb(82, 82, 82)';
+    rCtx.fillRect(0, 0, size, size);
+
+    let seed = 6421;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    // Crisp dark airport tarmac concrete expansion slab joints + subtle edge bevel
+    ctx.strokeStyle = 'rgba(4, 8, 16, 0.56)';
+    ctx.lineWidth = 2;
+    for (let i = 64; i < size; i += 128) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i, size);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, i);
+      ctx.lineTo(size, i);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(56, 78, 110, 0.16)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(i + 2, 0);
+      ctx.lineTo(i + 2, size);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, i + 2);
+      ctx.lineTo(size, i + 2);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(4, 8, 16, 0.56)';
+      ctx.lineWidth = 2;
+    }
+
+    // Fine wet asphalt mineral aggregate & faint rain-washed sheen streaks
+    for (let i = 0; i < 4600; i++) {
+      const x = rand() * size;
+      const y = rand() * size;
+      const bright = rand() > 0.52;
+      ctx.fillStyle = bright ? 'rgba(90, 118, 154, 0.11)' : 'rgba(4, 8, 14, 0.24)';
+      ctx.fillRect(x, y, 1.6, 1.6);
+    }
+
+    // Subtle low-contrast organic dampness waves (0.24..0.38 roughness, ZERO sharp dark spots!)
+    for (let i = 0; i < 14; i++) {
+      const px = rand() * size;
+      const py = rand() * size;
+      const radius = 85 + rand() * 110;
+      const wetter = rand() > 0.5;
+      const rGrad = rCtx.createRadialGradient(px, py, 8, px, py, radius);
+      rGrad.addColorStop(0, wetter ? 'rgba(62, 62, 62, 0.38)' : 'rgba(104, 104, 104, 0.34)');
+      rGrad.addColorStop(1, 'rgba(82, 82, 82, 0.0)');
+      rCtx.fillStyle = rGrad;
+      rCtx.beginPath();
+      rCtx.arc(px, py, radius, 0, Math.PI * 2);
+      rCtx.fill();
+    }
+
+    const map = this.registerTexture(new THREE.CanvasTexture(canvas), true);
+    const roughness = this.registerTexture(new THREE.CanvasTexture(rCanvas), false);
+    map.wrapS = roughness.wrapS = THREE.RepeatWrapping;
+    map.wrapT = roughness.wrapT = THREE.RepeatWrapping;
+    map.repeat.set(4, 5);
+    roughness.repeat.set(4, 5);
+    return { map, roughness };
+  }
+
+  private createWetReflectionStreakTexture(): THREE.CanvasTexture {
+    const w = 128;
+    const h = 256;
+    const [canvas, ctx] = makeCanvas(w, h);
+    ctx.clearRect(0, 0, w, h);
+
+    // Vertically elongated rippled wet-asphalt reflection column (mirrors lights on rainy pavement!)
+    const grad = ctx.createRadialGradient(w * 0.5, h * 0.5, 4, w * 0.5, h * 0.5, h * 0.5);
+    grad.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+    grad.addColorStop(0.32, 'rgba(255, 255, 255, 0.52)');
+    grad.addColorStop(0.7, 'rgba(255, 255, 255, 0.16)');
+    grad.addColorStop(1, 'rgba(255, 255, 255, 0.0)');
+
+    ctx.save();
+    ctx.translate(w * 0.5, h * 0.5);
+    ctx.scale(0.46, 1.0);
+    ctx.translate(-w * 0.5, -h * 0.5);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+
+    // Fine horizontal rain-ripple shimmer scanlines breaking up the puddle reflection organically
+    ctx.globalCompositeOperation = 'destination-out';
+    for (let y = 0; y < h; y += 5) {
+      const bandAlpha = 0.14 + 0.18 * (0.5 + 0.5 * Math.sin(y * 0.55));
+      ctx.fillStyle = `rgba(0, 0, 0, ${bandAlpha.toFixed(2)})`;
+      ctx.fillRect(0, y, w, 2);
+    }
+
+    return this.registerTexture(new THREE.CanvasTexture(canvas), true);
+  }
+
+  private createRippleRingTexture(): THREE.CanvasTexture {
+    const size = 128;
+    const [canvas, ctx] = makeCanvas(size, size);
+    ctx.clearRect(0, 0, size, size);
+
+    const cx = size / 2;
+    const cy = size / 2;
+    ctx.strokeStyle = 'rgba(219, 234, 254, 0.85)';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * 0.41, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(186, 230, 253, 0.42)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * 0.25, 0, Math.PI * 2);
+    ctx.stroke();
+
+    return this.registerTexture(new THREE.CanvasTexture(canvas), true);
+  }
+
+  private createTerminalInteriorTexture(): THREE.CanvasTexture {
+    const w = 512;
+    const h = 256;
+    const [canvas, ctx] = makeCanvas(w, h);
+
+    // Warm cozy departure lounge lighting (contrasts richly against cool midnight rain!)
+    const bg = ctx.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, '#fff7e6');
+    bg.addColorStop(0.28, '#fed7aa');
+    bg.addColorStop(0.68, '#d97706');
+    bg.addColorStop(1, '#3b2414');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    // Upper mezzanine ceiling strip lights
+    ctx.fillStyle = '#ffffff';
+    for (let x = 22; x < w; x += 64) {
+      ctx.fillRect(x, 16, 40, 8);
+      ctx.fillRect(x, 132, 40, 7);
+    }
+
+    // Mezzanine floor slab separator
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(0, 114, w, 12);
+
+    // Glowing cyan/blue FIDS Flight Departure Information Boards inside concourse
+    for (const fx of [48, 214, 384]) {
+      ctx.fillStyle = '#0c192c';
+      ctx.fillRect(fx, 40, 82, 46);
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(fx + 5, 46, 72, 6);
+      ctx.fillStyle = '#fde68a';
+      for (let row = 0; row < 4; row++) {
+        ctx.fillRect(fx + 6, 57 + row * 7, 46 + (row % 2) * 18, 3.5);
+      }
+    }
+
+    // Lower floor illuminated check-in desks & departure gates
+    for (let x = 24; x < w - 30; x += 96) {
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(x, 198, 62, 34);
+      ctx.fillStyle = '#0ea5e9';
+      ctx.fillRect(x, 198, 62, 7);
+      // Warm desk lamp pools
+      ctx.fillStyle = 'rgba(255, 247, 214, 0.65)';
+      ctx.fillRect(x + 8, 174, 46, 20);
+    }
+
+    // Subtle dark silhouettes of miniature waiting passengers & rolling luggage
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+    for (const px of [34, 78, 148, 164, 244, 292, 346, 412, 456]) {
+      ctx.beginPath();
+      ctx.arc(px, 190, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillRect(px - 4.5, 195, 9, 28);
+    }
+
+    // Crisp dark architectural window mullions across glass facade
+    ctx.fillStyle = '#0f172a';
+    for (let x = 0; x <= w; x += 64) {
+      ctx.fillRect(x - 3, 0, 6, h);
+    }
+    ctx.fillRect(0, 0, w, 8);
+    ctx.fillRect(0, h - 10, w, 10);
+
+    const tex = this.registerTexture(new THREE.CanvasTexture(canvas), true);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.repeat.set(2, 1);
+    return tex;
+  }
+
+  private createHazardPoleStripeTexture(): THREE.CanvasTexture {
+    const size = 128;
+    const [canvas, ctx] = makeCanvas(size, size);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(0, 0, size, size);
+
+    ctx.fillStyle = '#111827';
+    for (let i = -size; i < size * 2; i += 32) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i + 16, 0);
+      ctx.lineTo(i + 16 - size, size);
+      ctx.lineTo(i - size, size);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    const tex = this.registerTexture(new THREE.CanvasTexture(canvas), true);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(1, 2);
+    return tex;
+  }
+
+  /**
+   * Dynamic museum engraved brushed-brass nameplate plaque for the walnut diorama plinth (8:1 aspect).
+   */
+  public getBrassPlaqueTexture(scenarioId: string): THREE.CanvasTexture {
+    const cached = this.brassPlaqueCache.get(scenarioId);
+    if (cached) return cached;
+
+    const PLAQUE_TITLES: Record<string, { main: string; sub: string }> = {
+      yul: { main: '•  YUL  ·  MONTRÉAL-TRUDEAU INT\'L  —  RWY 24L  •', sub: 'SKY TEAM MINIATURE DIORAMA  ·  MIDNIGHT RAIN APPROACH' },
+      lhr: { main: '•  LHR  ·  LONDON HEATHROW T5  —  RWY 27R  •', sub: 'SKY TEAM MINIATURE DIORAMA  ·  THAMES TWILIGHT DRIZZLE' },
+      hnd: { main: '•  HND  ·  TOKYO HANEDA INT\'L  —  RWY 34R  •', sub: '東京羽田国際空港  ·  RAINY BAY NIGHT APPROACH' },
+      osl: { main: '•  OSL  ·  OSLO GARDERMOEN  —  RWY 01L  •', sub: 'SKY TEAM MINIATURE DIORAMA  ·  NORDIC SLEET APPROACH' },
+      kef: { main: '•  KEF  ·  KEFLAVÍK ARCTIC INT\'L  —  RWY 01  •', sub: 'SKY TEAM MINIATURE DIORAMA  ·  AURORA ICE APPROACH' },
+      pbh: { main: '•  PBH  ·  PARO HIMALAYAN VALLEY  —  RWY 15  •', sub: 'SKY TEAM MINIATURE DIORAMA  ·  MOUNTAIN MIST APPROACH' },
+    };
+    const info = PLAQUE_TITLES[scenarioId] ?? PLAQUE_TITLES.yul;
+
+    const w = 1024;
+    const h = 128;
+    const [canvas, ctx] = makeCanvas(w, h);
+
+    // Warm antique brushed-brass metallic gradient
+    const brass = ctx.createLinearGradient(0, 0, w, h);
+    brass.addColorStop(0, '#a68238');
+    brass.addColorStop(0.22, '#e2c26c');
+    brass.addColorStop(0.48, '#c59d46');
+    brass.addColorStop(0.76, '#ebd07c');
+    brass.addColorStop(1, '#9c7830');
+    ctx.fillStyle = brass;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle horizontal brushed-brass hairline sheen
+    for (let y = 0; y < h; y += 2) {
+      ctx.fillStyle = y % 4 === 0 ? 'rgba(255, 251, 224, 0.08)' : 'rgba(66, 44, 12, 0.06)';
+      ctx.fillRect(0, y, w, 1);
+    }
+
+    // Dark recessed double bronze bevel border
+    ctx.strokeStyle = '#473010';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(5, 5, w - 10, h - 10);
+    ctx.strokeStyle = 'rgba(255, 245, 204, 0.45)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(13, 13, w - 26, h - 26);
+
+    // 4 Corner engraved brass mounting rivets
+    for (const [rx, ry] of [
+      [28, 28],
+      [w - 28, 28],
+      [28, h - 28],
+      [w - 28, h - 28],
+    ]) {
+      ctx.fillStyle = '#5c3f14';
+      ctx.beginPath();
+      ctx.arc(rx, ry, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#f3d988';
+      ctx.beginPath();
+      ctx.arc(rx - 1.5, ry - 1.5, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Crisp engraved dark-bronze typography (subtle light bevel highlight underneath for stamped look!)
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '800 36px Georgia, "Times New Roman", "Segoe UI", serif';
+    ctx.fillStyle = 'rgba(255, 244, 198, 0.42)';
+    ctx.fillText(info.main, w / 2, 51);
+    ctx.fillStyle = '#291a06';
+    ctx.fillText(info.main, w / 2, 49);
+
+    ctx.font = '700 18px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(52, 34, 10, 0.85)';
+    ctx.fillText(info.sub, w / 2, 92);
+
+    const tex = this.registerTexture(new THREE.CanvasTexture(canvas), true);
+    this.brassPlaqueCache.set(scenarioId, tex);
+    return tex;
+  }
+
+  /**
+   * Luminous retro-modern neon airport terminal fascia sign (8:1 aspect, inspired by YORU MART in ref-c5a4c211.png!).
+   */
+  public getTerminalSignTexture(scenarioId: string): THREE.CanvasTexture {
+    const cached = this.terminalSignCache.get(scenarioId);
+    if (cached) return cached;
+
+    const SIGNS: Record<string, { title: string; badge: string; accent: string }> = {
+      yul: { title: '✈  YUL  ·  MONTRÉAL INT\'L', badge: '24H OPEN', accent: '#34d399' },
+      lhr: { title: '✈  LHR  ·  HEATHROW TERMINAL 5', badge: 'INT\'L T5', accent: '#38bdf8' },
+      hnd: { title: '✈  HND  ·  羽田国際空港  HANEDA', badge: '24H  T3', accent: '#2dd4bf' },
+      osl: { title: '✈  OSL  ·  OSLO GARDERMOEN', badge: 'NORDIC', accent: '#34d399' },
+      kef: { title: '✈  KEF  ·  KEFLAVÍK ARCTIC', badge: 'ARCTIC', accent: '#22d3ee' },
+      pbh: { title: '✈  PBH  ·  PARO INT\'L AIRPORT', badge: 'VALLEY', accent: '#fbbf24' },
+    };
+    const s = SIGNS[scenarioId] ?? SIGNS.yul;
+
+    const w = 1024;
+    const h = 128;
+    const [canvas, ctx] = makeCanvas(w, h);
+
+    // Bright luminous backlit frosted signboard
+    const bg = ctx.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, '#f0fdfa');
+    bg.addColorStop(0.55, '#ecfeff');
+    bg.addColorStop(1, '#cffafe');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    // Iconic mint-emerald top neon band + warm coral-orange bottom accent stripe
+    ctx.fillStyle = s.accent;
+    ctx.fillRect(0, 0, w, 20);
+    ctx.fillStyle = '#fb923c';
+    ctx.fillRect(0, h - 18, w, 18);
+
+    // Crisp airport terminal title
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '900 46px "Segoe UI", "Microsoft YaHei", system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(s.title, 34, 65);
+
+    // Iconic glowing coral-red right status badge (`24H OPEN` / `T3`)
+    drawRoundedRect(ctx, w - 224, 30, 196, 68, 12);
+    ctx.fillStyle = '#ef4444';
+    ctx.fill();
+    ctx.fillStyle = '#fff7ed';
+    ctx.font = '900 32px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(s.badge, w - 126, 66);
+
+    const tex = this.registerTexture(new THREE.CanvasTexture(canvas), true);
+    this.terminalSignCache.set(scenarioId, tex);
+    return tex;
+  }
+
   public dispose(): void {
     this.disposed = true;
     for (const tex of this.textures) {
@@ -2057,6 +2497,8 @@ export class CockpitTextureBank {
     }
     this.textures.length = 0;
     this.diceFaceCache.clear();
+    this.brassPlaqueCache.clear();
+    this.terminalSignCache.clear();
     this.skyLoadedListeners.length = 0;
     this.skinLoadedListeners.length = 0;
   }

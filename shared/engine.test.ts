@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { AIRPORT_SCENARIOS, getScenarioById } from './airports';
+import {
+  AIRPORT_SCENARIOS,
+  WEATHER_TYPES,
+  getScenarioById,
+  pickRandomWeather,
+} from './airports';
 import {
   chooseAIMove,
   chooseAIReroll,
@@ -727,5 +732,30 @@ describe('Interactive Flight School Tutorial Helpers', () => {
       'copilot'
     );
     expect(endStory).toContain('5000ft');
+  });
+});
+
+describe('Synced Random Weather', () => {
+  it('rolls all 5 weather types across scenarios and preserves synced weather on ClientGameState', () => {
+    for (const scenario of AIRPORT_SCENARIOS) {
+      const seen = new Set<string>();
+      const rng = makeSeededRng(1001 + scenario.id.charCodeAt(0));
+      for (let i = 0; i < 120; i++) {
+        const w = pickRandomWeather(scenario.id, rng);
+        expect(WEATHER_TYPES).toContain(w);
+        seen.add(w);
+      }
+      // Every airport must be capable of rolling all 5 weathers (never locked!)
+      expect(seen.size).toBe(5);
+    }
+
+    const initial = createInitialGameState('WX01', 'hnd', makeSeededRng(42));
+    expect(WEATHER_TYPES).toContain(initial.weather);
+    const started = startGame(initial);
+    expect(WEATHER_TYPES).toContain(started.weather);
+    const pilotView = sanitizeStateForRole(started, 'pilot', dummyMeta);
+    const copilotView = sanitizeStateForRole(started, 'copilot', dummyMeta);
+    expect(pilotView.weather).toBe(started.weather);
+    expect(copilotView.weather).toBe(started.weather);
   });
 });

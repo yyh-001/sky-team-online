@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
+  ChatMessage,
   ClientGameState,
   ClientMessage,
   Role,
@@ -7,7 +8,7 @@ import type {
   SlotId,
   SoundCue,
 } from '../../../shared/types';
-import { soundEngine } from '../audio/soundEngine';
+import { matchChatRadioClip, soundEngine } from '../audio/soundEngine';
 import {
   GameTransport,
   type TransportMode,
@@ -107,11 +108,20 @@ export function useGameSocket(): UseGameSocketReturn {
 
   const transportRef = useRef<GameTransport | null>(null);
   const errorTimerRef = useRef<number | null>(null);
+  const aiRogerTimerRef = useRef<number | null>(null);
+  const aiRogerRoundKeyRef = useRef<string | null>(null);
   const pendingPlayerNameRef = useRef<string>('机长');
   const autoStartPendingRef = useRef<boolean>(false);
   const cueSeqRef = useRef(0);
   const restoredOnceRef = useRef(false);
   const prevAudioStateRef = useRef<ClientGameState | null>(null);
+
+  const clearAiRogerTimer = useCallback(() => {
+    if (aiRogerTimerRef.current !== null) {
+      window.clearTimeout(aiRogerTimerRef.current);
+      aiRogerTimerRef.current = null;
+    }
+  }, []);
 
   const showError = useCallback((msg: string) => {
     setErrorMessage(msg);
@@ -185,7 +195,29 @@ export function useGameSocket(): UseGameSocketReturn {
           const prevAudio = prevAudioStateRef.current;
           prevAudioStateRef.current = msg.state;
 
-          setGameState(msg.state);
+          // Preserve any local AI Co-Pilot roger confirmation replies for the current room
+          setGameState((prevRendered) => {
+            if (!prevRendered || prevRendered.roomCode !== msg.state.roomCode) {
+              return msg.state;
+            }
+            const localReplies = prevRendered.chat.filter((c) =>
+              c.id.startsWith('local_ai_roger_')
+            );
+            if (localReplies.length === 0) {
+              return msg.state;
+            }
+            const existingIds = new Set(msg.state.chat.map((c) => c.id));
+            const merged = [
+              ...msg.state.chat,
+              ...localReplies.filter((c) => !existingIds.has(c.id)),
+            ].sort((a, b) => a.timestamp - b.timestamp);
+            return { ...msg.state, chat: merged };
+          });
+
+          if (msg.state.phase !== 'strategy') {
+            clearAiRogerTimer();
+          }
+
           const saved = loadSavedSession();
           if (saved && msg.state.yourRole && saved.roomCode === msg.state.roomCode) {
             if (saved.role !== msg.state.yourRole) {
@@ -193,7 +225,7 @@ export function useGameSocket(): UseGameSocketReturn {
             }
           }
 
-          // Detect newly placed slot (mid-round via slots diff, or 8th-die via gears/flaps/brakes diff)
+          // 1. Detect newly placed slot (mid-round via slots diff, or 8th-die via gears/flaps/brakes diff)
           let newlyPlacedSlot: SlotId | null = null;
           if (prevAudio && prevAudio.roomCode === msg.state.roomCode) {
             if (prevAudio.round === msg.state.round) {
@@ -204,7 +236,6 @@ export function useGameSocket(): UseGameSocketReturn {
                 }
               }
             } else {
-              // Round transitioned on 8th die — detect Gear/Flap/Brake unlock if that was the final die
               if (msg.state.gears.some((g, i) => g && !prevAudio.gears[i])) {
                 newlyPlacedSlot = 'gear_1';
               } else if (msg.state.flaps.some((f, i) => f && !prevAudio.flaps[i])) {
@@ -215,11 +246,70 @@ export function useGameSocket(): UseGameSocketReturn {
             }
           }
 
+          // 2. Check incoming/outgoing chat message for pre-synthesized VHF tactical callouts
+          let playedChatVoice = false;
+          if (
+            prevAudio &&
+            prevAudio.roomCode === msg.state.roomCode &&
+            msg.state.chat.length > prevAudio.chat.length
+          ) {
+            const latestChat = msg.state.chat[msg.state.chat.length - 1];
+            const matchedClip = latestChat ? matchChatRadioClip(latestChat.text) : null;
+            if (matchedClip) {
+              soundEngine.playRadioVoice(matchedClip);
+              playedChatVoice = true;
+
+              // In Solo AI mode, have AI Co-Pilot reply "副驾收到，配合执行，完毕。" once per round
+              const roundKey = `${msg.state.roomCode}_${msg.state.round}`;
+              if (
+                msg.state.aiEnabled &&
+                msg.state.phase === 'strategy' &&
+                msg.state.yourRole &&
+                latestChat.sender === msg.state.yourRole &&
+                aiRogerRoundKeyRef.current !== roundKey
+              ) {
+                aiRogerRoundKeyRef.current = roundKey;
+                clearAiRogerTimer();
+                const aiRole: Role = msg.state.yourRole === 'pilot' ? 'copilot' : 'pilot';
+                const aiName =
+                  msg.state.players[aiRole]?.name ||
+                  (aiRole === 'copilot' ? 'AI 副机长' : 'AI 机长');
+                const targetRoomCode = msg.state.roomCode;
+                const targetRound = msg.state.round;
+
+                aiRogerTimerRef.current = window.setTimeout(() => {
+                  aiRogerTimerRef.current = null;
+                  const current = prevAudioStateRef.current;
+                  if (
+                    !current ||
+                    current.roomCode !== targetRoomCode ||
+                    current.round !== targetRound ||
+                    current.phase !== 'strategy'
+                  ) {
+                    return;
+                  }
+                  soundEngine.playRadioVoice('copilot-roger');
+                  const replyMsg: ChatMessage = {
+                    id: `local_ai_roger_${targetRoomCode}_${targetRound}_${Date.now()}`,
+                    sender: aiRole,
+                    senderName: aiName,
+                    text: '副驾收到，配合执行，完毕。',
+                    timestamp: Date.now(),
+                  };
+                  setGameState((curr) => {
+                    if (!curr || curr.roomCode !== targetRoomCode) return curr;
+                    return { ...curr, chat: [...curr.chat, replyMsg] };
+                  });
+                }, 1850);
+              }
+            }
+          }
+
+          // 3. Play Foley & SoundCues cleanly without redundant overlap
           if (newlyPlacedSlot) {
             soundEngine.playSlotAction(newlyPlacedSlot, {
               radioCleared: msg.soundCue === 'radio_clear',
             });
-            // Layer secondary outcome cues (engine spool, warning, touchdown/crash) without duplicating generic clicks
             if (
               msg.soundCue &&
               msg.soundCue !== 'place_die' &&
@@ -229,8 +319,55 @@ export function useGameSocket(): UseGameSocketReturn {
             ) {
               soundEngine.play(msg.soundCue);
             }
-          } else if (msg.soundCue) {
+          } else if (msg.soundCue && !(msg.soundCue === 'chat' && playedChatVoice)) {
             soundEngine.play(msg.soundCue);
+          }
+
+          // 4. Key Flight Event VHF Radio Voice Announcements
+          const sameRoomPrev =
+            prevAudio && prevAudio.roomCode === msg.state.roomCode ? prevAudio : null;
+          const prevTrafficTotal = sameRoomPrev
+            ? sameRoomPrev.approachTraffic.reduce((a, b) => a + b, 0)
+            : null;
+          const nextTrafficTotal = msg.state.approachTraffic.reduce((a, b) => a + b, 0);
+
+          if (msg.state.phase === 'won' && sameRoomPrev?.phase !== 'won') {
+            soundEngine.playRadioVoice('atc-touchdown', 780);
+          } else if (
+            msg.soundCue === 'axis_warn' &&
+            Math.abs(msg.state.axis) >= 2 &&
+            msg.state.phase === 'placement'
+          ) {
+            soundEngine.playRadioVoice('gpws-bank', 420);
+          } else if (
+            msg.soundCue === 'radio_clear' &&
+            prevTrafficTotal !== null &&
+            nextTrafficTotal < prevTrafficTotal
+          ) {
+            soundEngine.playRadioVoice('atc-traffic-clear', 240);
+          } else if (
+            msg.state.round === 1 &&
+            msg.state.phase === 'placement' &&
+            sameRoomPrev?.phase === 'strategy'
+          ) {
+            soundEngine.playRadioVoice('crew-silence', 460);
+          } else if (
+            msg.state.round === 1 &&
+            msg.state.phase === 'strategy' &&
+            (!sameRoomPrev ||
+              sameRoomPrev.phase === 'lobby' ||
+              sameRoomPrev.phase === 'won' ||
+              sameRoomPrev.phase === 'lost')
+          ) {
+            soundEngine.playRadioVoice('atc-approach', 350);
+            soundEngine.preloadRadioClips([
+              'callout-clear',
+              'callout-axis',
+              'callout-gear',
+              'callout-brake',
+              'copilot-roger',
+              'crew-silence',
+            ]);
           }
 
           if (msg.soundCue) {
@@ -303,13 +440,15 @@ export function useGameSocket(): UseGameSocketReturn {
     void transport.connect();
 
     return () => {
+      clearAiRogerTimer();
+      soundEngine.stopRadioVoice();
       if (errorTimerRef.current !== null) {
         window.clearTimeout(errorTimerRef.current);
       }
       transport.disconnect();
       transportRef.current = null;
     };
-  }, [showError]);
+  }, [showError, clearAiRogerTimer]);
 
   const createRoom = useCallback(
     (args: {
@@ -420,6 +559,9 @@ export function useGameSocket(): UseGameSocketReturn {
   );
 
   const leaveRoom = useCallback(() => {
+    clearAiRogerTimer();
+    soundEngine.stopRadioVoice();
+    aiRogerRoundKeyRef.current = null;
     saveSession(null);
     sendRaw({ type: 'leave_room' });
     setGameState(null);
@@ -430,7 +572,7 @@ export function useGameSocket(): UseGameSocketReturn {
     } catch {
       // ignore
     }
-  }, [sendRaw]);
+  }, [sendRaw, clearAiRogerTimer]);
 
   return {
     status,

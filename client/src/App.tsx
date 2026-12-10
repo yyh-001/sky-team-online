@@ -5,7 +5,7 @@ import {
   getLandingChecklist,
   getTutorialRecommendation,
 } from '../../shared/ai';
-import { DEFAULT_SCENARIO_ID } from '../../shared/airports';
+import { DEFAULT_SCENARIO_ID, pickRandomWeather } from '../../shared/airports';
 import { getLegalPlacements } from '../../shared/engine';
 import type {
   ClientGameState,
@@ -14,6 +14,7 @@ import type {
   Role,
   SlotId,
   TutorialRecommendation,
+  WeatherType,
 } from '../../shared/types';
 import { soundEngine } from './audio/soundEngine';
 import { CockpitScreen } from './components/CockpitScreen';
@@ -30,6 +31,7 @@ import type { CameraPreset, HoverSlotInfo, QualityPreset } from './three/Cockpit
 
 const QUALITY_STORAGE_KEY = 'skyteam_quality_preset_v1';
 const TUTORIAL_COMPLETED_KEY = 'skyteam_tutorial_completed';
+const WEATHER_CYCLE_ORDER: readonly WeatherType[] = ['clear', 'rain', 'storm', 'snow', 'fog'];
 
 function loadSavedQuality(): QualityPreset | null {
   try {
@@ -49,7 +51,11 @@ export const App: React.FC = () => {
   const [showRules, setShowRules] = useState<boolean>(false);
 
   const [previewScenarioId, setPreviewScenarioId] = useState<string>(DEFAULT_SCENARIO_ID);
-  const [cameraPreset, setCameraPreset] = useState<CameraPreset>('cockpit');
+  const [previewWeather, setPreviewWeather] = useState<WeatherType>(() =>
+    pickRandomWeather(DEFAULT_SCENARIO_ID)
+  );
+  // Start Lobby in hero 'external' museum rainy-night diorama showcase; auto-switch to 'cockpit' on launch
+  const [cameraPreset, setCameraPreset] = useState<CameraPreset>('external');
   const [qualityPreset, setQualityPreset] = useState<QualityPreset | null>(loadSavedQuality);
   const [perfInfo, setPerfInfo] = useState<PerfInfo | null>(null);
   const [selectedDieId, setSelectedDieId] = useState<string | null>(null);
@@ -82,11 +88,12 @@ export const App: React.FC = () => {
     }
   }, [gameState?.scenarioId]);
 
-  // Reset camera & hover state on lobby <-> cockpit transitions
+  // Auto-switch camera between Lobby diorama showcase ('external') and In-Flight ('cockpit')
   useEffect(() => {
     if (inCockpit) {
       setCameraPreset('cockpit');
     } else {
+      setCameraPreset('external');
       setHoverSlotInfo(null);
       setSelectedDieId(null);
       setCoffeeDelta(0);
@@ -220,18 +227,21 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // Sync continuous cabin / external twin-turbofan ambient bed with flight & camera state
+  // Active weather: synced authoritative room weather once in a room, otherwise Lobby live preview weather
+  const activeWeather: WeatherType = gameState?.weather ?? previewWeather;
+
+  // Sync continuous weather + cabin / external twin-turbofan ambient bed
   useEffect(() => {
-    const ambienceActive = Boolean(
-      inCockpit && gameState && gameState.phase !== 'won' && gameState.phase !== 'lost'
-    );
+    const isEnded = Boolean(gameState && (gameState.phase === 'won' || gameState.phase === 'lost'));
     soundEngine.setAmbience({
-      active: ambienceActive,
+      active: !isEnded,
+      rainOnly: !inCockpit,
       cameraPreset,
       altitude: gameState?.altitude ?? 6000,
       axis: gameState?.axis ?? 0,
       speed: gameState?.lastSpeed ?? null,
       wind: gameState?.currentWind ?? 0,
+      weather: activeWeather,
     });
   }, [
     inCockpit,
@@ -241,7 +251,25 @@ export const App: React.FC = () => {
     gameState?.lastSpeed,
     gameState?.currentWind,
     cameraPreset,
+    activeWeather,
   ]);
+
+  const handlePreviewScenarioChange = useCallback((scenarioId: string) => {
+    setPreviewScenarioId(scenarioId);
+    setPreviewWeather(pickRandomWeather(scenarioId));
+  }, []);
+
+  const handleCyclePreviewWeather = useCallback(() => {
+    soundEngine.playUiTick();
+    setPreviewWeather((prev) => {
+      const idx = WEATHER_CYCLE_ORDER.indexOf(prev);
+      return WEATHER_CYCLE_ORDER[(idx + 1) % WEATHER_CYCLE_ORDER.length];
+    });
+  }, []);
+
+  const handleThunder = useCallback(() => {
+    soundEngine.playThunder();
+  }, []);
 
   const handleChangeCameraPreset = useCallback((preset: CameraPreset) => {
     setCameraPreset((prev) => {
@@ -512,6 +540,7 @@ export const App: React.FC = () => {
       <CockpitViewport
         gameState={gameState}
         previewScenarioId={previewScenarioId}
+        weather={activeWeather}
         selectedDieId={selectedDie?.id ?? null}
         coffeeDelta={coffeeDelta}
         legalSlots={legalSlots}
@@ -526,6 +555,7 @@ export const App: React.FC = () => {
         onHoverSlot={handleHoverSlot}
         onClickReroll={handleClickReroll}
         onPerfInfo={handlePerfInfo}
+        onThunder={handleThunder}
       />
 
       {socket.errorMessage && (
@@ -588,7 +618,9 @@ export const App: React.FC = () => {
           transportMode={socket.transportMode}
           gameState={gameState}
           previewScenarioId={previewScenarioId}
-          onPreviewScenarioChange={setPreviewScenarioId}
+          previewWeather={activeWeather}
+          onPreviewScenarioChange={handlePreviewScenarioChange}
+          onCyclePreviewWeather={handleCyclePreviewWeather}
           cameraPreset={cameraPreset}
           onChangeCameraPreset={handleChangeCameraPreset}
           qualityPreset={activeQuality}

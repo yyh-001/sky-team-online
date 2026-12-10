@@ -23,7 +23,7 @@ import {
   Wind,
 } from 'lucide-react';
 import { AIRPORT_SCENARIOS, getScenarioById } from '../../../shared/airports';
-import type { AirportScenario, ClientGameState, Role } from '../../../shared/types';
+import type { AirportScenario, ClientGameState, Role, WeatherType } from '../../../shared/types';
 import type { ConnectionStatus } from '../hooks/useGameSocket';
 import { buildInviteUrl, type TransportMode } from '../net/p2pTransport';
 import type { CameraPreset, QualityPreset } from '../three/CockpitScene';
@@ -33,7 +33,7 @@ const CAMERA_PRESETS: Array<{ id: CameraPreset; label: string; title: string }> 
   { id: 'cockpit', label: '全景', title: '驾驶舱全景视角 (快捷键 1)' },
   { id: 'console', label: '仪表', title: '中控仪表视角 (快捷键 2)' },
   { id: 'windshield', label: '舷窗', title: '前向舷窗视角 (快捷键 3)' },
-  { id: 'external', label: '机外', title: '第三人称客机外部视角，可拖动鼠标环绕 (快捷键 4)' },
+  { id: 'external', label: '机外', title: '雨夜微缩机场模型与客机视角，拖动鼠标可环绕欣赏 (快捷键 4)' },
 ];
 
 const QUALITY_PRESETS: Array<{ id: QualityPreset; label: string; title: string }> = [
@@ -42,13 +42,23 @@ const QUALITY_PRESETS: Array<{ id: QualityPreset; label: string; title: string }
   { id: 'high', label: '极致', title: '极致模式：高分辨率与完整电影级后处理' },
 ];
 
+const WEATHER_LABELS: Record<WeatherType, { label: string; color: string }> = {
+  clear: { label: '☀️ 晴夜', color: '#fde68a' },
+  rain: { label: '🌧 细雨', color: '#7dd3fc' },
+  storm: { label: '⛈ 雷暴', color: '#c4b5fd' },
+  snow: { label: '❄️ 飞雪', color: '#e0f2fe' },
+  fog: { label: '🌫 浓雾', color: '#cbd5e1' },
+};
+
 interface LobbyScreenProps {
   status: ConnectionStatus;
   statusDetailZh: string;
   transportMode: TransportMode;
   gameState: ClientGameState | null;
   previewScenarioId: string;
+  previewWeather: WeatherType;
   onPreviewScenarioChange: (scenarioId: string) => void;
+  onCyclePreviewWeather: () => void;
   cameraPreset: CameraPreset;
   onChangeCameraPreset: (preset: CameraPreset) => void;
   qualityPreset: QualityPreset;
@@ -136,7 +146,9 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   transportMode,
   gameState,
   previewScenarioId,
+  previewWeather,
   onPreviewScenarioChange,
+  onCyclePreviewWeather,
   cameraPreset,
   onChangeCameraPreset,
   qualityPreset,
@@ -677,10 +689,19 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           </form>
         </section>
 
-        {/* Subtle Floating Current-Airport Telemetry Chip on top-right (leaves 3D windshield center open!) */}
-        <aside className="glass-chip lobby-preview-chip">
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-            <span className="airport-code-badge">{activeScenario.code}</span>
+        {/* Subtle Floating Current-Airport Telemetry Chip on top-right (leaves 3D diorama center open!) */}
+        <aside className="glass-chip hud-interactive lobby-preview-chip">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span className="airport-code-badge">{activeScenario.code}</span>
+              <span
+                className="weather-chip-inline"
+                style={{ color: WEATHER_LABELS[previewWeather].color }}
+                data-testid="lobby-weather-badge"
+              >
+                {WEATHER_LABELS[previewWeather].label}
+              </span>
+            </div>
             <span className="stars-row" aria-label={`难度 ${activeScenario.difficulty} 星`}>
               {Array.from({ length: activeScenario.difficulty }).map((_, i) => (
                 <Star key={i} size={11} fill="#fbbf24" strokeWidth={0} />
@@ -693,9 +714,39 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.45, marginTop: 3 }}>
             {activeScenario.descriptionZh}
           </div>
-          <div className="module-badges" style={{ marginTop: 6 }}>
-            {renderModuleBadges(activeScenario)}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 6,
+              marginTop: 7,
+            }}
+          >
+            <div className="module-badges">{renderModuleBadges(activeScenario)}</div>
+            <button
+              type="button"
+              className="btn btn-xs btn-ghost"
+              onClick={onCyclePreviewWeather}
+              title="切换预览 5 种实时动态天气（晴夜 / 细雨 / 雷暴 / 飞雪 / 浓雾）"
+              data-testid="cycle-weather-btn"
+            >
+              🎲 换天气
+            </button>
           </div>
+          {cameraPreset === 'external' && (
+            <div
+              style={{
+                marginTop: 7,
+                paddingTop: 6,
+                borderTop: '1px solid var(--hairline)',
+                fontSize: 10.5,
+                color: '#7dd3fc',
+              }}
+            >
+              雨夜微缩模型展台 · 拖动画面可环绕欣赏机场与客机
+            </div>
+          )}
         </aside>
       </div>
 

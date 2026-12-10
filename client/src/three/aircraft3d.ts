@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { ClientGameState } from '../../../shared/types';
 import type { CockpitTextureBank } from './textures';
 
@@ -22,6 +23,10 @@ interface AnimatedFlapRig {
 export class Aircraft3D {
   public readonly root = new THREE.Group();
   private readonly airframe = new THREE.Group();
+  private readonly proceduralHull = new THREE.Group();
+  private readonly proceduralHullParts: THREE.Object3D[] = [];
+  private readonly cadHullGroup = new THREE.Group();
+  private disposed = false;
 
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
@@ -29,6 +34,7 @@ export class Aircraft3D {
   private readonly fuselageCanvas: HTMLCanvasElement;
   private readonly fuselageCtx: CanvasRenderingContext2D;
   private readonly fuselageTex: THREE.CanvasTexture;
+  private readonly fuselageEmissiveTex: THREE.CanvasTexture;
 
   // Animated surfaces & propulsion
   private readonly fans: THREE.Group[] = [];
@@ -42,6 +48,8 @@ export class Aircraft3D {
   private readonly topBeacon: THREE.Sprite;
   private readonly bottomBeacon: THREE.Sprite;
   private readonly wingStrobes: THREE.Sprite[] = [];
+  private readonly navLights: THREE.Sprite[] = [];
+  private readonly vaporMeshes: THREE.Mesh[] = [];
   private readonly vaporMats: THREE.MeshBasicMaterial[] = [];
   private readonly tireSmokeSprites: THREE.Sprite[] = [];
 
@@ -60,7 +68,12 @@ export class Aircraft3D {
   private activeFlapCount = 0;
 
   constructor(private readonly textures: CockpitTextureBank) {
+    // Proportional museum-diorama airliner scale (0.68 -> 7.07 wingspan, 6.43 length against 5.8x56 runway!)
+    this.airframe.scale.setScalar(0.68);
     this.root.add(this.airframe);
+    this.airframe.add(this.proceduralHull);
+    this.cadHullGroup.visible = false;
+    this.airframe.add(this.cadHullGroup);
     this.root.visible = false;
 
     this.fuselageCanvas = document.createElement('canvas');
@@ -71,6 +84,7 @@ export class Aircraft3D {
     this.fuselageTex.colorSpace = THREE.SRGBColorSpace;
     this.fuselageTex.anisotropy = 4;
     this.ownTextures.push(this.fuselageTex);
+    this.fuselageEmissiveTex = this.createFuselageWindowEmissiveTexture();
     this.drawFuselageLivery(null);
     textures.onAircraftSkinLoaded((img) => this.drawFuselageLivery(img));
 
@@ -79,15 +93,18 @@ export class Aircraft3D {
     const bodyMat = this.trackMat(
       new THREE.MeshPhysicalMaterial({
         map: this.fuselageTex,
+        emissiveMap: this.fuselageEmissiveTex,
+        emissive: '#ffd27d',
+        emissiveIntensity: 1.55,
         bumpMap: textures.aircraftSkinBump,
         bumpScale: 0.014,
         roughnessMap: textures.aircraftSkinRoughness,
         color: '#f1f5f9',
-        roughness: 0.34,
-        metalness: 0.24,
-        clearcoat: 0.45,
-        clearcoatRoughness: 0.2,
-        envMapIntensity: 1.25,
+        roughness: 0.28,
+        metalness: 0.28,
+        clearcoat: 0.72,
+        clearcoatRoughness: 0.14,
+        envMapIntensity: 1.55,
       })
     );
 
@@ -113,11 +130,11 @@ export class Aircraft3D {
         bumpScale: 0.018,
         roughnessMap: textures.aircraftSkinRoughness,
         color: '#dbe4ee',
-        roughness: 0.36,
-        metalness: 0.38,
-        clearcoat: 0.35,
-        clearcoatRoughness: 0.24,
-        envMapIntensity: 1.2,
+        roughness: 0.3,
+        metalness: 0.4,
+        clearcoat: 0.62,
+        clearcoatRoughness: 0.16,
+        envMapIntensity: 1.45,
       })
     );
 
@@ -205,6 +222,9 @@ export class Aircraft3D {
     this.topBeacon = lights.topBeacon;
     this.bottomBeacon = lights.bottomBeacon;
     this.buildVaporAndSmokeEffects();
+
+    // 7. Upgrade procedural hull seamlessly with watertight CAD-grade Sculta B-rep airliner-hull.glb!
+    this.loadCadAirlinerHull(cowlingMat, wingMat, tailTex);
   }
 
   private createSoftBeamTexture(): THREE.CanvasTexture {
@@ -255,6 +275,7 @@ export class Aircraft3D {
       const vRibbon = new THREE.Mesh(vaporGeo, mat);
       vRibbon.rotation.z = Math.PI / 2;
       vRibbon.position.set(side * 4.98, 0.34, 3.45);
+      this.vaporMeshes.push(hRibbon, vRibbon);
       this.airframe.add(hRibbon, vRibbon);
     }
 
@@ -286,6 +307,36 @@ export class Aircraft3D {
   private trackMat<T extends THREE.Material>(m: T): T {
     this.materials.push(m);
     return m;
+  }
+
+  private createFuselageWindowEmissiveTexture(): THREE.CanvasTexture {
+    // Pure black background + warm amber self-luminous passenger cabin oval windows matching drawFuselageLivery exact coords!
+    const w = 1024;
+    const h = 512;
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, w, h);
+
+    const drawWindowRow = (centerX: number, upDir: 1 | -1) => {
+      for (let y = h * 0.22; y < h * 0.78; y += 15) {
+        ctx.fillStyle = '#ffe59e';
+        ctx.beginPath();
+        ctx.ellipse(centerX + upDir * 18, y, 4.6, 3.6, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    };
+    drawWindowRow(w * 0.25, 1);
+    drawWindowRow(w * 0.75, -1);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    tex.needsUpdate = true;
+    this.ownTextures.push(tex);
+    return tex;
   }
 
   private drawFuselageLivery(skinImg: HTMLImageElement | null): void {
@@ -410,7 +461,7 @@ export class Aircraft3D {
     fuseGeo.rotateX(Math.PI / 2); // +Y becomes +Z (tail), -Y becomes -Z (nose)!
 
     const fuselage = new THREE.Mesh(fuseGeo, bodyMat);
-    this.airframe.add(fuselage);
+    this.proceduralHull.add(fuselage);
 
     // Smooth Sculpted Aerodynamic Wing-Root Belly Fairing Canoe (replaces boxy cube under belly!)
     const fairingGeo = this.trackGeo(new THREE.CapsuleGeometry(0.44, 2.25, 10, 18));
@@ -418,7 +469,7 @@ export class Aircraft3D {
     const fairing = new THREE.Mesh(fairingGeo, bodyMat);
     fairing.scale.set(1.26, 0.56, 1.0);
     fairing.position.set(0, -0.34, 0.05);
-    this.airframe.add(fairing);
+    this.proceduralHull.add(fairing);
 
     // Recessed dark interior flight deck cavity behind the exterior glass brow
     const cockpitInnerGeo = this.trackGeo(
@@ -427,7 +478,7 @@ export class Aircraft3D {
     cockpitInnerGeo.rotateX(-Math.PI / 2);
     const cockpitInner = new THREE.Mesh(cockpitInnerGeo, darkMetalMat);
     cockpitInner.position.set(0, 0.02, -3.58);
-    this.airframe.add(cockpitInner);
+    this.proceduralHull.add(cockpitInner);
 
     // Subtle stylized twin crew silhouettes (Pilot & Co-Pilot white collars + heads + headsets) visible behind exterior glass!
     const extShirtMat = this.trackMat(
@@ -446,7 +497,7 @@ export class Aircraft3D {
       head.position.set(cx, 0.49, -3.54);
       const band = new THREE.Mesh(extBandGeo, darkMetalMat);
       band.position.set(cx, 0.495, -3.54);
-      this.airframe.add(torso, head, band);
+      this.proceduralHull.add(torso, head, band);
     }
 
     // Dark Reflective Wrap-Around A350/A320 Cockpit Windshield Glass over the twin crew cavity
@@ -470,7 +521,7 @@ export class Aircraft3D {
     cockpitGeo.rotateX(-Math.PI / 2);
     const cockpitBand = new THREE.Mesh(cockpitGeo, glassMat);
     cockpitBand.position.set(0, 0.025, -3.59);
-    this.airframe.add(cockpitBand);
+    this.proceduralHull.add(cockpitBand);
 
     // Subtle dark metallic windshield center post mullion
     const mullion = new THREE.Mesh(
@@ -479,7 +530,7 @@ export class Aircraft3D {
     );
     mullion.position.set(0, 0.47, -3.59);
     mullion.rotation.x = 0.24;
-    this.airframe.add(mullion);
+    this.proceduralHull.add(mullion);
 
     // Nose radome weather-radar tip cap & tail APU exhaust nozzle
     const apu = new THREE.Mesh(
@@ -488,7 +539,7 @@ export class Aircraft3D {
     );
     apu.rotation.x = Math.PI / 2;
     apu.position.set(0, 0.04, 4.86);
-    this.airframe.add(apu);
+    this.proceduralHull.add(apu);
   }
 
   private buildWingsAndSurfaces(
@@ -535,6 +586,7 @@ export class Aircraft3D {
       const wingMesh = new THREE.Mesh(wingGeo, wingMat);
       wingMesh.position.y = 0.07;
       wingGroup.add(wingMesh);
+      this.proceduralHullParts.push(wingMesh);
 
       // Upturned Sharklet Winglet painted Pilot Cobalt (left) / Co-Pilot Amber (right)
       const wingletMat = side === -1 ? pilotAccentMat : copilotAccentMat;
@@ -546,6 +598,7 @@ export class Aircraft3D {
       winglet.rotation.z = -side * 0.24;
       winglet.rotation.x = -0.22;
       wingGroup.add(winglet);
+      this.proceduralHullParts.push(winglet);
 
       // 2 Animated Trailing-Edge Flap Segments per wing (tucked cleanly flush under wing trailing edge!)
       const flapConfigs = [
@@ -627,13 +680,55 @@ export class Aircraft3D {
     const finMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         map: tailTex,
-        roughness: 0.3,
-        metalness: 0.2,
+        emissiveMap: tailTex,
+        emissive: '#e8f4ff',
+        emissiveIntensity: 0.78,
+        roughness: 0.26,
+        metalness: 0.22,
       })
     );
     const fin = new THREE.Mesh(finGeo, finMat);
     fin.position.set(0, 0.26, 3.6);
-    this.airframe.add(fin);
+    this.proceduralHull.add(fin);
+
+    // Real Airliner Night Tail-Logo Floodlights mounted on horizontal stabilizer roots shining up onto Sky Team fin!
+    const logoBeamTex = this.createSoftBeamTexture();
+    const logoBeamGeo = this.trackGeo(new THREE.CylinderGeometry(0.06, 0.78, 2.05, 12, 1, true));
+    logoBeamGeo.rotateX(Math.PI); // puts bright narrow apex (v=1) at bottom (-Y) and wide soft flare (v=0) at top (+Y)!
+    logoBeamGeo.translate(0, 1.02, 0);
+    const logoBeamMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        map: logoBeamTex,
+        color: '#fff7e0',
+        transparent: true,
+        opacity: 0.22,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    );
+    for (const side of [-1, 1] as const) {
+      const lamp = new THREE.Sprite(
+        this.trackMat(
+          new THREE.SpriteMaterial({
+            map: this.textures.glowSpriteMap,
+            color: new THREE.Color('#fffbeb').multiplyScalar(1.6),
+            transparent: true,
+            opacity: 0.65,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            toneMapped: false,
+          })
+        )
+      );
+      lamp.scale.set(0.26, 0.26, 1);
+      lamp.position.set(side * 0.62, 0.28, 4.02);
+      const cone = new THREE.Mesh(logoBeamGeo, logoBeamMat);
+      cone.position.set(side * 0.62, 0.26, 4.02);
+      cone.rotation.z = side * 0.28;
+      cone.rotation.x = -0.18;
+      this.airframe.add(lamp, cone);
+    }
 
     // Sleek aerodynamic vertical tailfin dorsal spine fillet blending fin cleanly into fuselage crown!
     const filletShape = new THREE.Shape();
@@ -648,7 +743,7 @@ export class Aircraft3D {
     filletGeo.rotateY(-Math.PI / 2);
     const fillet = new THREE.Mesh(filletGeo, wingMat);
     fillet.position.set(0, 0.26, 2.96);
-    this.airframe.add(fillet);
+    this.proceduralHull.add(fillet);
 
     // Swept Left & Right Horizontal Tail Stabilizers
     for (const side of [-1, 1] as const) {
@@ -679,7 +774,7 @@ export class Aircraft3D {
       const stab = new THREE.Mesh(stabGeo, wingMat);
       stab.position.set(side * 0.22, 0.18, 3.92);
       stab.rotation.z = side * 0.08;
-      this.airframe.add(stab);
+      this.proceduralHull.add(stab);
     }
   }
 
@@ -705,12 +800,11 @@ export class Aircraft3D {
       engGroup.position.set(side * 1.88, -0.52, -0.45);
       this.airframe.add(engGroup);
 
-      // Under-wing pylon strut
+      // Under-wing pylon strut & sculpted nacelle cowling (hidden when watertight CAD EngineLeft/Right load!)
       const pylon = new THREE.Mesh(pylonGeo, bodyMat);
       pylon.position.set(0, 0.34, 0.24);
       engGroup.add(pylon);
 
-      // Sculpted nacelle cowling + accent stripe collar + chrome lip
       const cowl = new THREE.Mesh(cowlingGeo, bodyMat);
       engGroup.add(cowl);
 
@@ -725,6 +819,7 @@ export class Aircraft3D {
       const intakeLip = new THREE.Mesh(intakeLipGeo, chromeMat);
       intakeLip.position.z = -0.68;
       engGroup.add(intakeLip);
+      this.proceduralHullParts.push(pylon, cowl, accentBand, intakeLip);
 
       // Spinning Turbofan Intake Fan Hub & 10 Blades
       const fanGroup = new THREE.Group();
@@ -749,6 +844,7 @@ export class Aircraft3D {
       const nozzle = new THREE.Mesh(coreConeGeo, darkMetalMat);
       nozzle.position.z = 0.85;
       engGroup.add(nozzle);
+      this.proceduralHullParts.push(nozzle);
 
       const plumeMat = this.trackMat(
         new THREE.MeshBasicMaterial({
@@ -797,9 +893,9 @@ export class Aircraft3D {
     };
 
     const beamTex = this.createSoftBeamTexture();
-    const beamGeo = this.trackGeo(new THREE.CylinderGeometry(0.055, 1.32, 7.6, 14, 1, true));
-    // Cylinder +Y points forward (-Z) after rotateX(-PI/2); shift so apex starts right at lamp!
-    beamGeo.translate(0, -3.8, 0);
+    const beamGeo = this.trackGeo(new THREE.CylinderGeometry(0.06, 1.65, 10.6, 14, 1, true));
+    // Cylinder +Y points forward (-Z) after rotateX(PI/2); shift so apex starts right at lamp!
+    beamGeo.translate(0, -5.3, 0);
     beamGeo.rotateX(Math.PI / 2);
 
     const makeLandingBeam = (): { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial } => {
@@ -921,6 +1017,7 @@ export class Aircraft3D {
     leftNav.position.set(-4.98, 0.28, 0.65);
     const rightNav = makeLight('#22c55e', 0.56, 2.0);
     rightNav.position.set(4.98, 0.28, 0.65);
+    this.navLights.push(leftNav, rightNav);
     this.airframe.add(leftNav, rightNav);
 
     // Double-flash White Wingtip Strobes
@@ -939,6 +1036,218 @@ export class Aircraft3D {
     this.airframe.add(topBeacon, bottomBeacon);
 
     return { topBeacon, bottomBeacon };
+  }
+
+  /**
+   * Loads watertight CAD-grade Sculta B-rep `public/models/airliner-hull.glb` (9 named parts, scale=1.0),
+   * mapping riveted PBR materials, Pilot-Blue / Co-Pilot-Amber Sharklets, planar Sky Team TailFin livery,
+   * and crisp instanced glowing passenger cabin windows while preserving all live animated rigs!
+   */
+  private loadCadAirlinerHull(
+    cowlingMat: THREE.Material,
+    wingMat: THREE.Material,
+    tailTex: THREE.CanvasTexture
+  ): void {
+    const base = import.meta.env.BASE_URL || '/';
+    const url = `${base}models/airliner-hull.glb`;
+    const loader = new GLTFLoader();
+
+    const cadFuselageMat = this.trackMat(
+      new THREE.MeshPhysicalMaterial({
+        map: this.textures.aircraftSkinMap,
+        bumpMap: this.textures.aircraftSkinBump,
+        bumpScale: 0.014,
+        roughnessMap: this.textures.aircraftSkinRoughness,
+        color: '#eef4fa',
+        roughness: 0.26,
+        metalness: 0.28,
+        clearcoat: 0.74,
+        clearcoatRoughness: 0.14,
+        envMapIntensity: 1.55,
+      })
+    );
+    const cadBellyMat = this.trackMat(
+      new THREE.MeshPhysicalMaterial({
+        map: this.textures.aircraftSkinMap,
+        bumpMap: this.textures.aircraftSkinBump,
+        bumpScale: 0.012,
+        roughnessMap: this.textures.aircraftSkinRoughness,
+        color: '#9aa8ba',
+        roughness: 0.34,
+        metalness: 0.44,
+        clearcoat: 0.46,
+        clearcoatRoughness: 0.2,
+        envMapIntensity: 1.35,
+      })
+    );
+    const cadGlassMat = this.trackMat(
+      new THREE.MeshPhysicalMaterial({
+        color: '#061120',
+        emissive: '#0e2848',
+        emissiveIntensity: 0.42,
+        roughness: 0.06,
+        metalness: 0.92,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.04,
+        envMapIntensity: 1.85,
+      })
+    );
+    const cadWingletMat = this.trackMat(
+      new THREE.MeshPhysicalMaterial({
+        vertexColors: true,
+        roughness: 0.24,
+        metalness: 0.28,
+        clearcoat: 0.82,
+        clearcoatRoughness: 0.14,
+      })
+    );
+    const cadTailMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        map: tailTex,
+        emissiveMap: tailTex,
+        emissive: '#e8f4ff',
+        emissiveIntensity: 0.82,
+        roughness: 0.26,
+        metalness: 0.22,
+      })
+    );
+
+    loader.load(
+      url,
+      (gltf) => {
+        if (this.disposed) {
+          gltf.scene.traverse((obj) => {
+            if ((obj as THREE.Mesh).isMesh) {
+              const m = obj as THREE.Mesh;
+              m.geometry.dispose();
+              if (Array.isArray(m.material)) m.material.forEach((mm) => mm.dispose());
+              else m.material.dispose();
+            }
+          });
+          return;
+        }
+
+        gltf.scene.traverse((obj) => {
+          if (!(obj as THREE.Mesh).isMesh) return;
+          const mesh = obj as THREE.Mesh;
+          const name = mesh.name || obj.parent?.name || '';
+          const oldMat = mesh.material;
+
+          if (name.includes('Fuselage')) {
+            mesh.material = cadFuselageMat;
+          } else if (name.includes('Windshield')) {
+            mesh.material = cadGlassMat;
+          } else if (name.includes('Belly')) {
+            mesh.material = cadBellyMat;
+          } else if (name.includes('Winglet')) {
+            // Paint Pilot Cobalt-Blue on port (-X) Sharklet & Co-Pilot Amber on starboard (+X) Sharklet via vertex colors!
+            const posAttr = mesh.geometry.attributes.position;
+            if (posAttr) {
+              const colors = new Float32Array(posAttr.count * 3);
+              const cL = new THREE.Color('#0ea5e9');
+              const cR = new THREE.Color('#f97316');
+              for (let i = 0; i < posAttr.count; i++) {
+                const c = posAttr.getX(i) < 0 ? cL : cR;
+                colors[i * 3] = c.r;
+                colors[i * 3 + 1] = c.g;
+                colors[i * 3 + 2] = c.b;
+              }
+              mesh.geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+            }
+            mesh.material = cadWingletMat;
+          } else if (name.includes('TailFin')) {
+            // Project clean planar side UVs directly from CAD TailFin bounds (z in [2.79..5.04], y in [0.33..2.34])!
+            const posAttr = mesh.geometry.attributes.position;
+            if (posAttr) {
+              const uvs = new Float32Array(posAttr.count * 2);
+              for (let i = 0; i < posAttr.count; i++) {
+                const u = THREE.MathUtils.clamp((posAttr.getZ(i) - 2.79) / 2.25, 0, 1);
+                const v = THREE.MathUtils.clamp((posAttr.getY(i) - 0.33) / 2.01, 0, 1);
+                uvs[i * 2] = u;
+                uvs[i * 2 + 1] = v;
+              }
+              mesh.geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+            }
+            mesh.material = cadTailMat;
+          } else if (name.includes('Engine')) {
+            mesh.material = cowlingMat;
+          } else {
+            mesh.material = wingMat;
+          }
+
+          this.geometries.push(mesh.geometry);
+          if (Array.isArray(oldMat)) oldMat.forEach((mm) => mm.dispose());
+          else oldMat.dispose();
+        });
+
+        this.cadHullGroup.add(gltf.scene);
+
+        // Add crisp physical glowing warm-amber passenger cabin windows & Sky Team cheatline ribbons hugging CAD fuselage!
+        const winMat = this.trackMat(
+          new THREE.MeshBasicMaterial({ color: '#ffe294', toneMapped: false })
+        );
+        const winGeo = this.trackGeo(new THREE.BoxGeometry(0.025, 0.088, 0.068));
+        const winCountPerSide = 22;
+        const winInst = new THREE.InstancedMesh(winGeo, winMat, winCountPerSide * 2);
+        const dummy = new THREE.Object3D();
+        let wi = 0;
+        for (const side of [-1, 1] as const) {
+          for (let i = 0; i < winCountPerSide; i++) {
+            const z = -2.32 + i * 0.215;
+            dummy.position.set(side * 0.616, 0.115, z);
+            dummy.rotation.set(0, 0, 0);
+            dummy.scale.set(1, 1, 1);
+            dummy.updateMatrix();
+            winInst.setMatrixAt(wi++, dummy.matrix);
+          }
+        }
+        winInst.instanceMatrix.needsUpdate = true;
+        this.cadHullGroup.add(winInst);
+
+        // Sleek Sky Team Cobalt-Blue & Aviation-Amber fuselage cheatline strips hugging cylindrical CAD flank
+        const cobaltMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#0284c7', roughness: 0.28, metalness: 0.25 }));
+        const amberMat = this.trackMat(new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.28, metalness: 0.25 }));
+        const stripeGeo = this.trackGeo(new THREE.BoxGeometry(0.018, 0.055, 5.2));
+        const amberGeo = this.trackGeo(new THREE.BoxGeometry(0.018, 0.028, 5.1));
+        for (const side of [-1, 1] as const) {
+          const sBlue = new THREE.Mesh(stripeGeo, cobaltMat);
+          sBlue.position.set(side * 0.622, -0.02, -0.02);
+          const sAmber = new THREE.Mesh(amberGeo, amberMat);
+          sAmber.position.set(side * 0.623, 0.032, -0.02);
+          this.cadHullGroup.add(sBlue, sAmber);
+        }
+
+        // Align aviation lights, Sharklet condensation ribbons & beacons to exact CAD hull coordinates!
+        if (this.navLights.length === 2) {
+          this.navLights[0].position.set(-4.92, 0.14, 0.74);
+          this.navLights[1].position.set(4.92, 0.14, 0.74);
+        }
+        if (this.wingStrobes.length === 2) {
+          this.wingStrobes[0].position.set(-5.16, 0.84, 1.32);
+          this.wingStrobes[1].position.set(5.16, 0.84, 1.32);
+        }
+        if (this.vaporMeshes.length === 4) {
+          this.vaporMeshes[0].position.set(-5.16, 0.84, 3.72);
+          this.vaporMeshes[1].position.set(-5.16, 0.84, 3.72);
+          this.vaporMeshes[2].position.set(5.16, 0.84, 3.72);
+          this.vaporMeshes[3].position.set(5.16, 0.84, 3.72);
+        }
+        this.topBeacon.position.set(0, 0.66, -0.55);
+        this.bottomBeacon.position.set(0, -0.71, 0.4);
+        for (const plume of this.exhaustCones) {
+          plume.position.z = 0.82;
+        }
+
+        // Swap cleanly to CAD hull!
+        this.proceduralHull.visible = false;
+        for (const p of this.proceduralHullParts) p.visible = false;
+        this.cadHullGroup.visible = true;
+      },
+      undefined,
+      () => {
+        // Fallback silently keeps procedural hull active
+      }
+    );
   }
 
   public syncState(state: ClientGameState | null): void {
@@ -980,9 +1289,9 @@ export class Aircraft3D {
             : state?.lastSpeed ?? 6;
     this.targetEnginePower = Math.max(0.15, Math.min(1.0, (speedVal - 1) / 11));
 
-    // Sync 3 Animated Landing Gear Assemblies (gears[0..2])
+    // Sync 3 Animated Landing Gear Assemblies (gears[0..2]; in Lobby showcase, show dramatic final approach with gear & landing beams down!)
     for (let i = 0; i < 3; i++) {
-      this.gearRigs[i].targetDeploy = state?.gears[i] ? 1 : 0;
+      this.gearRigs[i].targetDeploy = isLobby ? 1 : state?.gears[i] ? 1 : 0;
     }
 
     // Sync 4 Animated Trailing-Edge Wing Flaps (flaps[0..3])
@@ -990,7 +1299,7 @@ export class Aircraft3D {
     const flapOrder = [0, 2, 1, 3];
     for (let i = 0; i < 4; i++) {
       const stateIdx = flapOrder[i];
-      this.flapRigs[i].targetDeploy = state?.flaps[stateIdx] ? 1 : 0;
+      this.flapRigs[i].targetDeploy = isLobby ? (i < 2 ? 0.55 : 0) : state?.flaps[stateIdx] ? 1 : 0;
     }
 
     // Sync Upper-Wing Speedbrake Spoilers (deploy progressively as brakes arm / full pop on touchdown!)
@@ -1079,8 +1388,8 @@ export class Aircraft3D {
         (rig.lightSprite.material as THREE.SpriteMaterial).opacity = Math.max(0, (rig.currentDeploy - 0.5) * 2);
       }
       if (rig.beamMat) {
-        // Volumetric translucent landing-light cone projects forward through twilight haze when gear is down!
-        rig.beamMat.opacity = Math.max(0, (rig.currentDeploy - 0.55) / 0.45) * 0.28;
+        // Volumetric translucent landing-light cones slice dramatically through the midnight rain when gear is down!
+        rig.beamMat.opacity = Math.max(0, (rig.currentDeploy - 0.5) / 0.5) * 0.36;
       }
     }
 
@@ -1110,12 +1419,13 @@ export class Aircraft3D {
     const strobeOp = flashOn ? 0.98 : 0.06;
     for (const st of this.wingStrobes) {
       (st.material as THREE.SpriteMaterial).opacity = strobeOp;
-      const sc = flashOn ? 1.85 : 0.65;
+      const sc = flashOn ? 1.18 : 0.5;
       st.scale.set(sc, sc, 1);
     }
   }
 
   public dispose(): void {
+    this.disposed = true;
     for (const g of this.geometries) g.dispose();
     for (const m of this.materials) m.dispose();
     for (const t of this.ownTextures) t.dispose();

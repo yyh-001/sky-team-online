@@ -1,6 +1,23 @@
-import type { AirportScenario } from './types';
+import type { AirportScenario, WeatherType } from './types';
 
 export const DEFAULT_SCENARIO_ID = 'yul';
+
+export const WEATHER_TYPES: readonly WeatherType[] = [
+  'clear',
+  'rain',
+  'storm',
+  'snow',
+  'fog',
+] as const;
+
+const SCENARIO_WEATHER_WEIGHTS: Record<string, Record<WeatherType, number>> = {
+  yul: { clear: 25, rain: 15, storm: 10, snow: 30, fog: 20 },
+  lhr: { clear: 15, rain: 30, storm: 20, snow: 10, fog: 25 },
+  hnd: { clear: 26, rain: 28, storm: 22, snow: 8, fog: 16 },
+  osl: { clear: 24, rain: 12, storm: 10, snow: 32, fog: 22 },
+  kef: { clear: 25, rain: 10, storm: 20, snow: 30, fog: 15 },
+  pbh: { clear: 30, rain: 10, storm: 15, snow: 20, fog: 25 },
+};
 
 export const AIRPORT_SCENARIOS: AirportScenario[] = [
   {
@@ -99,4 +116,22 @@ export function findScenarioById(id: string): AirportScenario | undefined {
 
 export function getScenarioById(id: string): AirportScenario {
   return findScenarioById(id) ?? AIRPORT_SCENARIOS[0];
+}
+
+export function pickRandomWeather(
+  scenarioId: string,
+  rng: () => number = Math.random
+): WeatherType {
+  const weights = SCENARIO_WEATHER_WEIGHTS[scenarioId];
+  if (!weights) {
+    const idx = Math.floor(Math.max(0, Math.min(0.999999, rng())) * WEATHER_TYPES.length);
+    return WEATHER_TYPES[idx];
+  }
+  const total = WEATHER_TYPES.reduce((sum, w) => sum + weights[w], 0);
+  let roll = Math.max(0, Math.min(0.999999, rng())) * total;
+  for (const w of WEATHER_TYPES) {
+    roll -= weights[w];
+    if (roll < 0) return w;
+  }
+  return WEATHER_TYPES[WEATHER_TYPES.length - 1];
 }

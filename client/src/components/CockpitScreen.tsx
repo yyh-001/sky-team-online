@@ -49,6 +49,7 @@ import type {
   Role,
   SlotId,
   TutorialRecommendation,
+  WeatherType,
 } from '../../../shared/types';
 import { buildInviteUrl, type TransportMode } from '../net/p2pTransport';
 import type { CameraPreset, HoverSlotInfo, QualityPreset } from '../three/CockpitScene';
@@ -94,6 +95,14 @@ interface CockpitScreenProps {
   onRematch: (scenarioId?: string) => void;
   onLeaveRoom: () => void;
 }
+
+const WEATHER_BADGE_META: Record<WeatherType, { label: string; color: string }> = {
+  clear: { label: '☀️ 晴夜', color: '#fde68a' },
+  rain: { label: '🌧 细雨', color: '#7dd3fc' },
+  storm: { label: '⛈ 雷暴', color: '#c4b5fd' },
+  snow: { label: '❄️ 飞雪', color: '#e0f2fe' },
+  fog: { label: '🌫 浓雾', color: '#cbd5e1' },
+};
 
 const QUICK_MACROS = [
   '这轮我清航道',
@@ -428,6 +437,16 @@ export const CockpitScreen: React.FC<CockpitScreenProps> = ({
                 {scenario.code}
               </span>
               <span>{scenario.cityZh}</span>
+            </span>
+
+            <span className="tape-sep">|</span>
+
+            <span
+              className="tape-seg"
+              style={{ color: WEATHER_BADGE_META[state.weather ?? 'rain'].color, fontWeight: 700 }}
+              data-testid="hud-weather-badge"
+            >
+              {WEATHER_BADGE_META[state.weather ?? 'rain'].label}
             </span>
 
             <span className="tape-sep">|</span>
@@ -1056,7 +1075,9 @@ export const CockpitScreen: React.FC<CockpitScreenProps> = ({
                           type="button"
                           className="macro-chip"
                           onClick={() => onSendChat(macro)}
+                          title="点击发送战术通联并播报 VHF 机长语音"
                         >
+                          <Volume2 size={10} style={{ marginRight: 3, verticalAlign: '-1px', color: 'var(--pilot)' }} />
                           {macro}
                         </button>
                       ))}

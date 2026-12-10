@@ -1,8 +1,39 @@
-import type { SlotId, SoundCue } from '../../../shared/types';
+import type { SlotId, SoundCue, WeatherType } from '../../../shared/types';
 
 const MUTE_STORAGE_KEY = 'skyteam_audio_muted';
 
 export type AudioCameraMode = 'cockpit' | 'console' | 'windshield' | 'external';
+
+export type RadioClipId =
+  | 'callout-clear'
+  | 'callout-axis'
+  | 'callout-gear'
+  | 'callout-brake'
+  | 'copilot-roger'
+  | 'atc-approach'
+  | 'crew-silence'
+  | 'atc-traffic-clear'
+  | 'gpws-bank'
+  | 'atc-touchdown';
+
+const CHAT_CALLOUT_MAP: ReadonlyArray<{ match: string; clip: RadioClipId }> = [
+  { match: '这轮我清航道', clip: 'callout-clear' },
+  { match: '优先拉平机翼', clip: 'callout-axis' },
+  { match: '慢飞攒起落架', clip: 'callout-gear' },
+  { match: '准备落地刹停', clip: 'callout-brake' },
+  { match: '副驾收到', clip: 'copilot-roger' },
+];
+
+export function matchChatRadioClip(text: string): RadioClipId | null {
+  const clean = text.trim();
+  if (!clean) return null;
+  for (const entry of CHAT_CALLOUT_MAP) {
+    if (clean === entry.match || clean.includes(entry.match)) {
+      return entry.clip;
+    }
+  }
+  return null;
+}
 
 export interface AmbienceParams {
   active: boolean;
@@ -11,12 +42,19 @@ export interface AmbienceParams {
   axis: number;
   speed: number | null;
   wind?: number;
+  weather?: WeatherType;
+  /** When true (e.g. Lobby diorama preview), plays weather ambience without cabin jet engines. */
+  rainOnly?: boolean;
 }
 
 interface AmbienceNodes {
+  busGain: GainNode;
   airSource: AudioBufferSourceNode;
   airFilter: BiquadFilterNode;
   airGain: GainNode;
+  rainSource: AudioBufferSourceNode;
+  rainFilter: BiquadFilterNode;
+  rainGain: GainNode;
   fanSource: AudioBufferSourceNode;
   fanFilter: BiquadFilterNode;
   fanGain: GainNode;
@@ -36,13 +74,25 @@ class FlightSoundEngine {
   private whiteNoiseBuf: AudioBuffer | null = null;
   private pinkNoiseBuf: AudioBuffer | null = null;
   private ambience: AmbienceNodes | null = null;
+  private raindropTimer: number | null = null;
+
+  // VHF pre-synthesized radio voice cache & active playback state
+  private radioBuffers = new Map<RadioClipId, AudioBuffer>();
+  private radioInflight = new Map<RadioClipId, Promise<AudioBuffer | null>>();
+  private activeRadioSource: AudioBufferSourceNode | null = null;
+  private activeRadioGain: GainNode | null = null;
+  private pendingRadioTimer: number | null = null;
+  private radioSeq = 0;
+
   private desiredAmbience: AmbienceParams = {
     active: false,
-    cameraPreset: 'cockpit',
+    cameraPreset: 'external',
     altitude: 6000,
     axis: 0,
     speed: null,
     wind: 0,
+    weather: 'rain',
+    rainOnly: false,
   };
 
   constructor() {
@@ -69,7 +119,10 @@ class FlightSoundEngine {
       this.masterGain.gain.cancelScheduledValues(now);
       this.masterGain.gain.setTargetAtTime(mute ? 0.0001 : 1.0, now, mute ? 0.03 : 0.06);
     }
-    if (!mute) {
+    if (mute) {
+      this.stopRaindropScheduler();
+      this.stopRadioVoice();
+    } else {
       this.unlock();
       this.applyAmbienceParameters();
     }
@@ -185,6 +238,11 @@ class FlightSoundEngine {
 
     const now = ctx.currentTime;
 
+    // Dedicated ambience sub-bus so radio voice comms can smoothly duck background audio by ~40%
+    const busGain = ctx.createGain();
+    busGain.gain.setValueAtTime(1.0, now);
+    busGain.connect(bus);
+
     // 1. Airframe slipstream / pressurized cabin pink noise
     const airSource = ctx.createBufferSource();
     airSource.buffer = this.pinkNoiseBuf;
@@ -197,8 +255,23 @@ class FlightSoundEngine {
     airGain.gain.setValueAtTime(0.0001, now);
     airSource.connect(airFilter);
     airFilter.connect(airGain);
-    airGain.connect(bus);
+    airGain.connect(busGain);
     airSource.start(now);
+
+    // 1b. Rainy-night continuous rainfall hiss (cozy muffled cabin rain vs fuller outdoor diorama rain)
+    const rainSource = ctx.createBufferSource();
+    rainSource.buffer = this.pinkNoiseBuf;
+    rainSource.loop = true;
+    const rainFilter = ctx.createBiquadFilter();
+    rainFilter.type = 'bandpass';
+    rainFilter.frequency.setValueAtTime(1650, now);
+    rainFilter.Q.setValueAtTime(0.85, now);
+    const rainGain = ctx.createGain();
+    rainGain.gain.setValueAtTime(0.0001, now);
+    rainSource.connect(rainFilter);
+    rainFilter.connect(rainGain);
+    rainGain.connect(busGain);
+    rainSource.start(now, 1.15);
 
     // 2. Subtle cockpit avionics cooling fan whir (audible only inside cabin)
     const fanSource = ctx.createBufferSource();
@@ -212,7 +285,7 @@ class FlightSoundEngine {
     fanGain.gain.setValueAtTime(0.0001, now);
     fanSource.connect(fanFilter);
     fanFilter.connect(fanGain);
-    fanGain.connect(bus);
+    fanGain.connect(busGain);
     fanSource.start(now);
 
     // 3. Twin-turbofan N1 low-frequency hum (detuned pair + subtle harmonic)
@@ -244,16 +317,20 @@ class FlightSoundEngine {
     engHarmonic.connect(harmGain);
     harmGain.connect(engFilter);
     engFilter.connect(engGain);
-    engGain.connect(bus);
+    engGain.connect(busGain);
 
     engOsc1.start(now);
     engOsc2.start(now);
     engHarmonic.start(now);
 
     this.ambience = {
+      busGain,
       airSource,
       airFilter,
       airGain,
+      rainSource,
+      rainFilter,
+      rainGain,
       fanSource,
       fanFilter,
       fanGain,
@@ -264,6 +341,77 @@ class FlightSoundEngine {
       engGain,
     };
     return this.ambience;
+  }
+
+  private stopRaindropScheduler(): void {
+    if (this.raindropTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(this.raindropTimer);
+      this.raindropTimer = null;
+    }
+  }
+
+  private scheduleNextRaindrop(): void {
+    if (typeof window === 'undefined') return;
+    this.stopRaindropScheduler();
+
+    const p = this.desiredAmbience;
+    const weather: WeatherType = p.weather ?? 'rain';
+    const hasRaindrops = weather === 'rain' || weather === 'storm';
+    if (!p.active || !hasRaindrops || this.muted || !this.ctx || this.ctx.state !== 'running') {
+      return;
+    }
+
+    const isCockpitGlass = !p.rainOnly && p.cameraPreset !== 'external';
+    const isStorm = weather === 'storm';
+    const windBoost = Math.min(1, Math.abs(p.wind ?? 0));
+    const minDelay = isCockpitGlass
+      ? (isStorm ? 95 : 170) - windBoost * 35
+      : isStorm
+        ? 180
+        : 320;
+    const maxDelay = isCockpitGlass
+      ? (isStorm ? 290 : 540) - windBoost * 90
+      : isStorm
+        ? 480
+        : 880;
+    const delayMs = minDelay + Math.random() * Math.max(65, maxDelay - minDelay);
+
+    this.raindropTimer = window.setTimeout(() => {
+      this.raindropTimer = null;
+      this.triggerWindshieldRaindrop();
+      this.scheduleNextRaindrop();
+    }, delayMs);
+  }
+
+  private triggerWindshieldRaindrop(): void {
+    if (this.muted || !this.desiredAmbience.active || !this.ctx || this.ctx.state !== 'running') {
+      return;
+    }
+    const ctx = this.ctx;
+    const isCockpitGlass =
+      !this.desiredAmbience.rainOnly && this.desiredAmbience.cameraPreset !== 'external';
+
+    if (isCockpitGlass) {
+      // Delicate pressurized cockpit windshield raindrop tap + whisper glass resonance
+      const freq = 2700 + Math.random() * 2100;
+      const amp = 0.011 + Math.random() * 0.015;
+      this.playFilteredNoise(ctx, 0, 0.016 + Math.random() * 0.01, 'bandpass', freq, 4.6, amp);
+      this.playTone(
+        ctx,
+        1650 + Math.random() * 1400,
+        0,
+        0.02,
+        'sine',
+        amp * 0.45,
+        1200 + Math.random() * 800,
+        0.002
+      );
+    } else {
+      // Subtle distant puddle/metallic raindrop tick in diorama exterior
+      const freq = 2200 + Math.random() * 1800;
+      const amp = 0.008 + Math.random() * 0.009;
+      this.playFilteredNoise(ctx, 0, 0.014, 'bandpass', freq, 5.2, amp);
+    }
   }
 
   /** Smoothly adapt continuous cabin / external jet ambient soundscape. */
@@ -286,20 +434,99 @@ class FlightSoundEngine {
 
     if (!p.active || this.muted) {
       amb.airGain.gain.setTargetAtTime(0.0001, now, 0.16);
+      amb.rainGain.gain.setTargetAtTime(0.0001, now, 0.16);
       amb.fanGain.gain.setTargetAtTime(0.0001, now, 0.14);
       amb.engGain.gain.setTargetAtTime(0.0001, now, 0.16);
+      this.stopRaindropScheduler();
       return;
     }
 
     const isExternal = p.cameraPreset === 'external';
-    const speedNorm = p.speed !== null ? Math.max(0, Math.min(1, (p.speed - 2) / 10)) : 0.45;
     const windMag = Math.abs(p.wind ?? 0);
+    const weather: WeatherType = p.weather ?? 'rain';
+    const hasRaindrops = weather === 'rain' || weather === 'storm';
+
+    // Compute weather-specific precipitation / breeze acoustic layer
+    let weatherGain = 0.0001;
+    let weatherFreq = 1650;
+    let weatherQ = 0.85;
+    switch (weather) {
+      case 'clear':
+        weatherGain = 0.0001;
+        break;
+      case 'rain':
+        weatherGain = p.rainOnly
+          ? isExternal
+            ? 0.036
+            : 0.02
+          : isExternal
+            ? 0.05 + windMag * 0.014
+            : 0.022 + windMag * 0.008;
+        weatherFreq = isExternal ? 2400 + windMag * 260 : 1450 + windMag * 180;
+        weatherQ = isExternal ? 0.65 : 0.92;
+        break;
+      case 'storm':
+        weatherGain = p.rainOnly
+          ? isExternal
+            ? 0.058
+            : 0.034
+          : isExternal
+            ? 0.078 + windMag * 0.016
+            : 0.038 + windMag * 0.01;
+        weatherFreq = isExternal ? 2850 + windMag * 320 : 1780 + windMag * 220;
+        weatherQ = isExternal ? 0.55 : 0.8;
+        break;
+      case 'snow':
+        // Soft hushed winter breeze (no raindrop ticks)
+        weatherGain = p.rainOnly
+          ? isExternal
+            ? 0.024
+            : 0.014
+          : isExternal
+            ? 0.032 + windMag * 0.01
+            : 0.015 + windMag * 0.005;
+        weatherFreq = isExternal ? 620 + windMag * 140 : 420 + windMag * 90;
+        weatherQ = 0.6;
+        break;
+      case 'fog':
+        // Quiet atmospheric dusk mist breeze (no raindrop ticks)
+        weatherGain = p.rainOnly
+          ? isExternal
+            ? 0.016
+            : 0.01
+          : isExternal
+            ? 0.022 + windMag * 0.006
+            : 0.011 + windMag * 0.004;
+        weatherFreq = isExternal ? 440 : 340;
+        weatherQ = 0.72;
+        break;
+    }
+
+    if (p.rainOnly) {
+      // Lobby diorama preview ambience: weather layer only (no jet engine drone)
+      amb.airGain.gain.setTargetAtTime(0.0001, now, tau);
+      amb.fanGain.gain.setTargetAtTime(isExternal ? 0.0001 : 0.005, now, tau);
+      amb.engGain.gain.setTargetAtTime(0.0001, now, tau);
+      amb.rainGain.gain.setTargetAtTime(weatherGain, now, tau);
+      amb.rainFilter.frequency.setTargetAtTime(weatherFreq, now, tau);
+      amb.rainFilter.Q.setTargetAtTime(weatherQ, now, tau);
+      if (hasRaindrops) {
+        if (this.raindropTimer === null) {
+          this.scheduleNextRaindrop();
+        }
+      } else {
+        this.stopRaindropScheduler();
+      }
+      return;
+    }
+
+    const speedNorm = p.speed !== null ? Math.max(0, Math.min(1, (p.speed - 2) / 10)) : 0.45;
     const bankStress = Math.min(1, Math.abs(p.axis) / 3);
 
     // Slipstream / cabin air
     const airTargetGain = isExternal
-      ? 0.088 + speedNorm * 0.032 + windMag * 0.015
-      : 0.03 + speedNorm * 0.01 + windMag * 0.006;
+      ? 0.084 + speedNorm * 0.03 + windMag * 0.014
+      : 0.028 + speedNorm * 0.01 + windMag * 0.006;
     const airTargetFreq = isExternal
       ? 1120 + speedNorm * 420 + windMag * 180
       : 270 + speedNorm * 95 + bankStress * 60;
@@ -316,12 +543,23 @@ class FlightSoundEngine {
 
     amb.airGain.gain.setTargetAtTime(airTargetGain, now, tau);
     amb.airFilter.frequency.setTargetAtTime(airTargetFreq, now, tau);
+    amb.rainGain.gain.setTargetAtTime(weatherGain, now, tau);
+    amb.rainFilter.frequency.setTargetAtTime(weatherFreq, now, tau);
+    amb.rainFilter.Q.setTargetAtTime(weatherQ, now, tau);
     amb.fanGain.gain.setTargetAtTime(fanTargetGain, now, tau);
     amb.engGain.gain.setTargetAtTime(engTargetGain, now, tau);
     amb.engFilter.frequency.setTargetAtTime(engTargetFreq, now, tau);
     amb.engOsc1.frequency.setTargetAtTime(baseHz, now, 0.35);
     amb.engOsc2.frequency.setTargetAtTime(baseHz + 2.3, now, 0.35);
     amb.engHarmonic.frequency.setTargetAtTime(baseHz * 2.02, now, 0.35);
+
+    if (hasRaindrops) {
+      if (this.raindropTimer === null) {
+        this.scheduleNextRaindrop();
+      }
+    } else {
+      this.stopRaindropScheduler();
+    }
   }
 
   // ================== PRIMITIVE DSP HELPERS ==================
@@ -626,12 +864,178 @@ class FlightSoundEngine {
       }
 
       case 'chat': {
-        // Crisp cockpit intercom notification blip
-        this.playTone(ctx, 980, 0, 0.05, 'sine', 0.055, undefined, 0.005);
-        this.playTone(ctx, 1318, 0.05, 0.06, 'sine', 0.048, undefined, 0.005);
+        // Authentic VHF PTT intercom squelch open -> soft tone -> release click for free-text chat
+        this.playFilteredNoise(ctx, 0, 0.042, 'bandpass', 2250, 2.6, 0.09, 2500);
+        this.playTone(ctx, 1080, 0.028, 0.048, 'sine', 0.055, undefined, 0.004);
+        this.playFilteredNoise(ctx, 0.082, 0.032, 'bandpass', 1950, 2.8, 0.065);
         break;
       }
     }
+  }
+
+  // ================== PRE-SYNTHESIZED VHF RADIO VOICE COMMS ==================
+
+  private setAmbienceDucking(ducked: boolean): void {
+    if (!this.ctx || !this.ambience) return;
+    const now = this.ctx.currentTime;
+    this.ambience.busGain.gain.cancelScheduledValues(now);
+    this.ambience.busGain.gain.setTargetAtTime(
+      ducked ? 0.58 : 1.0,
+      now,
+      ducked ? 0.07 : 0.16
+    );
+  }
+
+  /** Immediately stop any currently playing or pending VHF radio voice clip and restore ambience. */
+  public stopRadioVoice(): void {
+    this.radioSeq += 1;
+    if (this.pendingRadioTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(this.pendingRadioTimer);
+      this.pendingRadioTimer = null;
+    }
+    if (this.activeRadioSource) {
+      const src = this.activeRadioSource;
+      const gain = this.activeRadioGain;
+      this.activeRadioSource = null;
+      this.activeRadioGain = null;
+      src.onended = null;
+      try {
+        if (this.ctx && gain) {
+          const now = this.ctx.currentTime;
+          gain.gain.cancelScheduledValues(now);
+          gain.gain.setTargetAtTime(0.0001, now, 0.02);
+          src.stop(now + 0.06);
+        } else {
+          src.stop();
+        }
+      } catch {
+        // already stopped
+      }
+    }
+    this.setAmbienceDucking(false);
+  }
+
+  private async loadRadioClip(
+    ctx: AudioContext,
+    clipId: RadioClipId
+  ): Promise<AudioBuffer | null> {
+    const cached = this.radioBuffers.get(clipId);
+    if (cached) return cached;
+
+    const inflight = this.radioInflight.get(clipId);
+    if (inflight) return inflight;
+
+    const baseUrl = import.meta.env.BASE_URL || '/';
+    const normalizedBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+    const url = `${normalizedBase}audio/radio/${clipId}.mp3`;
+
+    const promise = (async () => {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) return null;
+        const arrayBuf = await res.arrayBuffer();
+        const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
+        this.radioBuffers.set(clipId, decoded);
+        return decoded;
+      } catch {
+        return null;
+      } finally {
+        this.radioInflight.delete(clipId);
+      }
+    })();
+
+    this.radioInflight.set(clipId, promise);
+    return promise;
+  }
+
+  /** Quietly prefetch & decode key VHF clips into cache once flight begins (0ms latency on callout click). */
+  public preloadRadioClips(clipIds: readonly RadioClipId[]): void {
+    if (this.muted || typeof window === 'undefined') return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    for (const id of clipIds) {
+      void this.loadRadioClip(ctx, id);
+    }
+  }
+
+  /** Play a pre-synthesized VHF radio voice clip through the master compressor with ambience ducking. */
+  public playRadioVoice(clipId: RadioClipId, delayMs = 0): void {
+    if (this.muted || typeof window === 'undefined') return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    // Cancel any previous playing/queued radio chatter so voices never talk over each other
+    this.stopRadioVoice();
+    const mySeq = this.radioSeq;
+
+    const startNow = () => {
+      void this.loadRadioClip(ctx, clipId).then((buffer) => {
+        if (!buffer || this.muted || this.radioSeq !== mySeq) return;
+        const bus = this.getOutputBus();
+        if (!bus) return;
+        if (ctx.state === 'suspended') {
+          ctx.resume().catch(() => {});
+        }
+
+        const src = ctx.createBufferSource();
+        src.buffer = buffer;
+
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.88, ctx.currentTime);
+
+        src.connect(gain);
+        gain.connect(bus);
+
+        this.activeRadioSource = src;
+        this.activeRadioGain = gain;
+        this.setAmbienceDucking(true);
+
+        src.onended = () => {
+          if (this.activeRadioSource === src) {
+            this.activeRadioSource = null;
+            this.activeRadioGain = null;
+            this.setAmbienceDucking(false);
+          }
+        };
+
+        try {
+          src.start(ctx.currentTime + 0.02);
+        } catch {
+          this.activeRadioSource = null;
+          this.activeRadioGain = null;
+          this.setAmbienceDucking(false);
+        }
+      });
+    };
+
+    if (delayMs > 0) {
+      // Begin fetching immediately during delay so playback starts right on cue
+      void this.loadRadioClip(ctx, clipId);
+      this.pendingRadioTimer = window.setTimeout(() => {
+        this.pendingRadioTimer = null;
+        if (this.radioSeq === mySeq && !this.muted) {
+          startNow();
+        }
+      }, delayMs);
+    } else {
+      startNow();
+    }
+  }
+
+  /** Deep rolling distant thunder rumble synced with storm lightning flashes. */
+  public playThunder(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || this.muted || ctx.state !== 'running') return;
+    const isExternal = this.desiredAmbience.cameraPreset === 'external';
+    const scale = isExternal ? 1.0 : 0.72;
+
+    // Initial distant thunder crack (warm lowpass pink noise sweep)
+    this.playFilteredNoise(ctx, 0.0, 1.85, 'lowpass', 230, 0.9, 0.24 * scale, 58, true);
+    // Secondary reverberant rolling rumble echoing across valley/clouds
+    this.playFilteredNoise(ctx, 0.42, 2.35, 'lowpass', 155, 1.1, 0.2 * scale, 42, true);
+    // Deep sub-bass atmospheric shock wave
+    this.playTone(ctx, 52, 0.02, 1.4, 'sine', 0.14 * scale, 27, 0.08);
+    this.playTone(ctx, 41, 0.55, 1.8, 'triangle', 0.08 * scale, 24, 0.14);
   }
 
   // ================== TACTILE UI MICRO-FOLEY ==================

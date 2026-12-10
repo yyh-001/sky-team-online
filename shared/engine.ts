@@ -1,4 +1,4 @@
-import { DEFAULT_SCENARIO_ID, getScenarioById } from './airports';
+import { DEFAULT_SCENARIO_ID, getScenarioById, pickRandomWeather } from './airports';
 import type {
   ClientGameState,
   ClientMeta,
@@ -11,6 +11,8 @@ import type {
   SlotId,
   SoundCue,
 } from './types';
+
+export { pickRandomWeather };
 
 export const MAX_ROUNDS = 7;
 export const ROUND_ALTITUDES = [6000, 5000, 4000, 3000, 2000, 1000, 0] as const;
@@ -271,13 +273,15 @@ function rollDieValue(rng: () => number): number {
 
 export function createInitialGameState(
   roomCode: string,
-  scenarioId: string = DEFAULT_SCENARIO_ID
+  scenarioId: string = DEFAULT_SCENARIO_ID,
+  rng: () => number = Math.random
 ): GameState {
   const scenario = getScenarioById(scenarioId);
   const startFuel = scenario.modules.kerosene?.start;
   return {
     roomCode,
     scenarioId: scenario.id,
+    weather: pickRandomWeather(scenario.id, rng),
     phase: 'lobby',
     round: 1,
     altitude: 6000,
