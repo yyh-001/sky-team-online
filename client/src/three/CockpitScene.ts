@@ -339,8 +339,8 @@ export class CockpitScene {
   }
 
   private setupLighting(scene: THREE.Scene): void {
-    // Cool zenith sky / warm cockpit console bounce hemisphere light
-    this.skyFillLight = new THREE.HemisphereLight('#a5d8ff', '#1e2538', 0.9);
+    // Rich sky-to-cabin bounce hemisphere light so sidewalls, glareshield & floor deck read satin gunmetal (never #000)
+    this.skyFillLight = new THREE.HemisphereLight('#bfdfff', '#3a4b64', 1.2);
     scene.add(this.skyFillLight);
 
     // Key Sunlight angled cleanly from high front-center so neither wing catches blinding mirror glare
@@ -361,19 +361,19 @@ export class CockpitScene {
     scene.add(sunKey, sunKey.target);
     this.sunKeyLight = sunKey;
 
-    // Balanced overhead cockpit reading floodlight illuminating console legends & dice evenly
-    const overheadDeckLight = new THREE.PointLight('#fff3e0', 1.35, 9.5, 1.4);
-    overheadDeckLight.position.set(0, 2.75, 0.95);
+    // Wide overhead cockpit dome reading light illuminating main console, MCP, side consoles & sidesticks
+    const overheadDeckLight = new THREE.PointLight('#f5efe6', 1.55, 14, 1.2);
+    overheadDeckLight.position.set(0, 2.55, 1.45);
     scene.add(overheadDeckLight);
 
-    // Pilot left wing cobalt-cyan rim accent
-    const pilotAccent = new THREE.PointLight('#38bdf8', 1.05, 4.5, 1.7);
-    pilotAccent.position.set(-1.95, 1.05, -0.35);
+    // Pilot left wing & sidestick cobalt-cyan rim accent
+    const pilotAccent = new THREE.PointLight('#38bdf8', 1.25, 6.2, 1.5);
+    pilotAccent.position.set(-2.35, 1.08, 0.05);
     scene.add(pilotAccent);
 
-    // Co-Pilot right wing aviation-amber rim accent
-    const copilotAccent = new THREE.PointLight('#fb923c', 1.05, 4.5, 1.7);
-    copilotAccent.position.set(1.95, 1.05, -0.35);
+    // Co-Pilot right wing & sidestick aviation-amber rim accent
+    const copilotAccent = new THREE.PointLight('#fb923c', 1.25, 6.2, 1.5);
+    copilotAccent.position.set(2.35, 1.08, 0.05);
     scene.add(copilotAccent);
 
     // Emergency red strobe light (normally off; pulses dramatically on |axis| >= 2 or crash)

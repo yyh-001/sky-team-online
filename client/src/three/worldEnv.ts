@@ -171,17 +171,26 @@ export class WorldEnvironment {
   private readonly skyCaptureScene: THREE.Scene;
   private readonly skyCaptureMesh: THREE.Mesh;
 
-  private readonly groundMat: THREE.MeshStandardMaterial;
+  private readonly groundMat: THREE.ShaderMaterial;
+  private readonly groundUniforms: {
+    uTerrainMap: { value: THREE.Texture };
+    uHorizonColor: { value: THREE.Color };
+    uTintColor: { value: THREE.Color };
+    uUvScroll: { value: number };
+  };
+  private currentTerrainScenarioId = '';
   private readonly ridgeGroup = new THREE.Group();
   private readonly ridgeMaterials: THREE.ShaderMaterial[] = [];
   private readonly fujiGroup = new THREE.Group();
   private readonly auroraGroup = new THREE.Group();
   private readonly auroraMaterials: THREE.ShaderMaterial[] = [];
   private readonly cityLightsGroup = new THREE.Group();
+  private readonly skylineMat: THREE.MeshStandardMaterial;
 
   private readonly runwayGroup = new THREE.Group();
   private readonly rabbitSprites: THREE.Sprite[] = [];
   private readonly papiSprites: THREE.Sprite[] = [];
+  private atcBeaconSprite: THREE.Sprite | null = null;
 
   private readonly clouds: CloudInstance[] = [];
   private readonly cloudMaterials: THREE.SpriteMaterial[] = [];
@@ -382,19 +391,61 @@ export class WorldEnvironment {
     this.skyCaptureMesh = new THREE.Mesh(skyGeo, this.skyMaterial);
     this.skyCaptureScene.add(this.skyCaptureMesh);
 
-    // 2. Vast Horizon Ground / Sea Plane
+    // 2. Hazy Aerial Terrain Ground Plane (procedural river/metro/snow map + smooth atmospheric horizon mist!)
+    this.currentTerrainScenarioId = 'yul';
+    this.groundUniforms = {
+      uTerrainMap: { value: this.textures.getAerialTerrainTexture('yul') },
+      uHorizonColor: { value: initialAtmo.horizonColor.clone() },
+      uTintColor: { value: new THREE.Color('#ffffff') },
+      uUvScroll: { value: 0 },
+    };
     this.groundMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: initialAtmo.groundColor.clone(),
-        roughness: 0.85,
-        metalness: 0.15,
+      new THREE.ShaderMaterial({
+        uniforms: this.groundUniforms,
+        vertexShader: `
+          varying vec2 vUv;
+          varying vec3 vWorldPos;
+          void main() {
+            vUv = uv;
+            vec4 wp = modelMatrix * vec4(position, 1.0);
+            vWorldPos = wp.xyz;
+            gl_Position = projectionMatrix * viewMatrix * wp;
+          }
+        `,
+        fragmentShader: `
+          uniform sampler2D uTerrainMap;
+          uniform vec3 uHorizonColor;
+          uniform vec3 uTintColor;
+          uniform float uUvScroll;
+          varying vec2 vUv;
+          varying vec3 vWorldPos;
+          void main() {
+            vec2 scrolledUv = vec2(vUv.x * 3.0, vUv.y * 3.0 - uUvScroll);
+            vec3 tex = texture2D(uTerrainMap, scrolledUv).rgb * uTintColor;
+            float dist = length(vWorldPos.xz);
+            // Smooth aerial perspective fog dissolving seamlessly into horizon sky (ZERO hard horizon cliff!)
+            float fogT = smoothstep(52.0, 198.0, dist);
+            vec3 col = mix(tex, uHorizonColor * 0.88, fogT);
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
       })
     );
-    const groundGeo = this.trackGeo(new THREE.PlaneGeometry(420, 420));
+    const groundGeo = this.trackGeo(new THREE.PlaneGeometry(460, 460));
     const groundMesh = new THREE.Mesh(groundGeo, this.groundMat);
     groundMesh.rotation.x = -Math.PI / 2;
-    groundMesh.position.set(0, -14.5, -100);
+    groundMesh.position.set(0, -14.5, -105);
     this.bankGroup.add(groundMesh);
+
+    this.skylineMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#253145',
+        emissive: '#fbbf24',
+        emissiveIntensity: 0.24,
+        roughness: 0.65,
+        metalness: 0.35,
+      })
+    );
 
     // 3. Organic Multi-Layer Mountain Silhouette Ridges (visible ONLY on OSL / PBH)
     this.buildRidges(initialAtmo);
@@ -674,9 +725,10 @@ export class WorldEnvironment {
   }
 
   private buildCityLights(): void {
-    const count = 220;
-    const positions = new Float32Array(count * 3);
-    const colors = new Float32Array(count * 3);
+    // 1. Instanced 3D Distant City Skyline Silhouette (ONLY 1 draw call for 76 metropolitan towers!)
+    const towerCount = 76;
+    const towerGeo = this.trackGeo(new THREE.BoxGeometry(1, 1, 1));
+    const skylineInst = new THREE.InstancedMesh(towerGeo, this.skylineMat, towerCount);
 
     let seed = 9001;
     const rand = () => {
@@ -684,20 +736,42 @@ export class WorldEnvironment {
       return (seed - 1) / 2147483646;
     };
 
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < towerCount; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      // Cluster downtown towers cleanly on left & right flanks of the airport corridor
+      const clusterX = side * (22 + rand() * 74);
+      const clusterZ = -74 - rand() * 82;
+      const w = 2.4 + rand() * 4.8;
+      const d = 2.4 + rand() * 4.8;
+      const h = 3.5 + Math.pow(rand(), 1.7) * 14.5;
+      dummy.position.set(clusterX, -14.5 + h * 0.5, clusterZ);
+      dummy.scale.set(w, h, d);
+      dummy.rotation.y = (rand() - 0.5) * 0.4;
+      dummy.updateMatrix();
+      skylineInst.setMatrixAt(i, dummy.matrix);
+    }
+    skylineInst.instanceMatrix.needsUpdate = true;
+    this.cityLightsGroup.add(skylineInst);
+
+    // 2. Warm Clustered Downtown & Highway Glow Pinpoints (1 draw call)
+    const count = 160;
+    const positions = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
     const warmA = new THREE.Color('#fde68a');
     const warmB = new THREE.Color('#fb923c');
     const cool = new THREE.Color('#bae6fd');
 
     for (let i = 0; i < count; i++) {
       const side = rand() > 0.5 ? 1 : -1;
-      const x = side * (12 + rand() * 88);
-      const z = -42 - rand() * 115;
-      const y = -13.8 + rand() * 0.8;
-      positions[i * 3] = x;
-      positions[i * 3 + 1] = y;
-      positions[i * 3 + 2] = z;
+      const cluster = Math.floor(rand() * 5);
+      const baseX = side * (24 + cluster * 15);
+      const baseZ = -66 - (cluster % 3) * 28;
+      positions[i * 3] = baseX + (rand() - 0.5) * 22;
+      positions[i * 3 + 1] = -13.4 + rand() * 5.2;
+      positions[i * 3 + 2] = baseZ + (rand() - 0.5) * 24;
 
-      const c = rand() > 0.75 ? cool : rand() > 0.4 ? warmA : warmB;
+      const c = rand() > 0.78 ? cool : rand() > 0.4 ? warmA : warmB;
       colors[i * 3] = c.r;
       colors[i * 3 + 1] = c.g;
       colors[i * 3 + 2] = c.b;
@@ -708,11 +782,11 @@ export class WorldEnvironment {
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     const mat = this.trackMat(
       new THREE.PointsMaterial({
-        size: 1.1,
+        size: 1.25,
         vertexColors: true,
         map: this.textures.glowSpriteMap,
         transparent: true,
-        opacity: 0.78,
+        opacity: 0.85,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       })
@@ -819,7 +893,130 @@ export class WorldEnvironment {
       this.runwayGroup.add(papi);
     }
 
+    // 3D Airport Complex (ATC Control Tower, Terminal Concourses, Hangars, Blue Taxiways & ALSF-2 Gantries)
+    this.buildAirportComplex(makeLightSprite);
+
     this.runwayGroup.position.set(0, this.currentRunwayY, this.currentRunwayZ);
+  }
+
+  private buildAirportComplex(
+    makeLightSprite: (color: string, scale: number, hdrBoost?: number) => THREE.Sprite
+  ): void {
+    const concreteMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#475569',
+        roughness: 0.78,
+        metalness: 0.22,
+        emissive: '#1e293b',
+        emissiveIntensity: 0.28,
+      })
+    );
+    const roofMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#64748b',
+        roughness: 0.55,
+        metalness: 0.45,
+        emissive: '#1e293b',
+        emissiveIntensity: 0.22,
+      })
+    );
+    const warmWindowMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: '#fde68a',
+      })
+    );
+    const cabGlassMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: '#7dd3fc',
+      })
+    );
+    const taxiwayMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#1b222e',
+        roughness: 0.9,
+      })
+    );
+
+    // 1. Parallel Taxiway & High-Speed Turnoffs flanking right side of runway
+    const taxiStrip = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(3.2, 62)), taxiwayMat);
+    taxiStrip.rotation.x = -Math.PI / 2;
+    taxiStrip.position.set(7.2, -0.02, -23);
+    this.runwayGroup.add(taxiStrip);
+
+    // Instanced Blue Taxiway Edge Lights (1 draw call for 20 lights!)
+    const taxiLightGeo = this.trackGeo(new THREE.SphereGeometry(0.16, 6, 6));
+    const taxiLightMat = this.trackMat(new THREE.MeshBasicMaterial({ color: '#38bdf8' }));
+    const taxiLights = new THREE.InstancedMesh(taxiLightGeo, taxiLightMat, 20);
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < 10; i++) {
+      const tz = 4 - i * 5.8;
+      dummy.position.set(5.55, 0.16, tz);
+      dummy.updateMatrix();
+      taxiLights.setMatrixAt(i * 2, dummy.matrix);
+      dummy.position.set(8.85, 0.16, tz);
+      dummy.updateMatrix();
+      taxiLights.setMatrixAt(i * 2 + 1, dummy.matrix);
+    }
+    taxiLights.instanceMatrix.needsUpdate = true;
+    this.runwayGroup.add(taxiLights);
+
+    // 2. Iconic Air Traffic Control (ATC) Tower on right apron (x = +12.5, z = -16)
+    const tower = new THREE.Group();
+    tower.position.set(12.6, 0, -16);
+    const shaft = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.95, 1.45, 7.6, 8)), concreteMat);
+    shaft.position.y = 3.8;
+    const collar = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(2.05, 1.2, 0.9, 8)), roofMat);
+    collar.position.y = 7.9;
+    const cab = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(2.25, 1.85, 1.35, 8)), cabGlassMat);
+    cab.position.y = 8.9;
+    const capRoof = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(2.55, 2.3, 0.42, 8)), roofMat);
+    capRoof.position.y = 9.75;
+    const radome = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.65, 10, 8)), concreteMat);
+    radome.position.y = 10.3;
+    const beacon = makeLightSprite('#4ade80', 2.0, 2.4);
+    beacon.position.y = 11.15;
+    this.atcBeaconSprite = beacon;
+    tower.add(shaft, collar, cab, capRoof, radome, beacon);
+    this.runwayGroup.add(tower);
+
+    // 3. Airport Terminal Concourse & Glowing Window Band (right apron behind ATC tower)
+    const termBody = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(8.5, 2.8, 22)), concreteMat);
+    termBody.position.set(19.5, 1.4, -22);
+    const termRoof = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(9.4, 0.45, 23)), roofMat);
+    termRoof.position.set(19.5, 2.95, -22);
+    const termGlass = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(8.65, 0.85, 20.6)), warmWindowMat);
+    termGlass.position.set(19.5, 1.65, -22);
+    this.runwayGroup.add(termBody, termRoof, termGlass);
+
+    // 4. Twin Aircraft Maintenance Hangars on left apron (x = -13.5, z = -18 & -32)
+    const hangarBodyGeo = this.trackGeo(new THREE.BoxGeometry(7.2, 2.4, 8.6));
+    const hangarRoofGeo = this.trackGeo(new THREE.CylinderGeometry(3.6, 3.6, 8.6, 12, 1, false, 0, Math.PI));
+    const hangarGlowGeo = this.trackGeo(new THREE.PlaneGeometry(5.6, 1.3));
+    for (const hz of [-17, -30]) {
+      const hBody = new THREE.Mesh(hangarBodyGeo, concreteMat);
+      hBody.position.set(-13.8, 1.2, hz);
+      const hRoof = new THREE.Mesh(hangarRoofGeo, roofMat);
+      hRoof.rotation.x = Math.PI / 2;
+      hRoof.rotation.z = Math.PI / 2;
+      hRoof.position.set(-13.8, 2.4, hz);
+      const hDoor = new THREE.Mesh(hangarGlowGeo, warmWindowMat);
+      hDoor.rotation.y = Math.PI / 2;
+      hDoor.position.set(-10.16, 0.85, hz);
+      this.runwayGroup.add(hBody, hRoof, hDoor);
+    }
+
+    // 5. ALSF-2 Approach Light Gantries (Instanced steel T-bars supporting lead-in strobes, 1 draw call!)
+    const gantryGeo = this.trackGeo(new THREE.BoxGeometry(3.6, 0.16, 0.16));
+    const gantryInst = new THREE.InstancedMesh(gantryGeo, roofMat, 6);
+    for (let i = 0; i < 6; i++) {
+      const gz = 33 - i * 4.0;
+      dummy.position.set(0, 0.12, gz);
+      dummy.scale.set(i >= 4 ? 1.45 : 0.75, 1, 1);
+      dummy.updateMatrix();
+      gantryInst.setMatrixAt(i, dummy.matrix);
+    }
+    gantryInst.instanceMatrix.needsUpdate = true;
+    this.runwayGroup.add(gantryInst);
   }
 
   private buildClouds(): void {
@@ -931,14 +1128,14 @@ export class WorldEnvironment {
       tailV.position.set(0, 0.24, 0.74);
       group.add(tailV);
 
-      // Port red / starboard green nav lights
-      const redNav = makeNavSprite('#ef4444', 0.95);
-      redNav.position.set(-1.1, 0, -0.05);
-      const greenNav = makeNavSprite('#22c55e', 0.95);
-      greenNav.position.set(1.1, 0, -0.05);
-      const tailBeacon = makeNavSprite('#ff3b30', 1.45);
+      // Port red / starboard green nav lights & crisp anti-collision strobe (balanced scale so aircraft stay sharp!)
+      const redNav = makeNavSprite('#ef4444', 0.58);
+      redNav.position.set(-1.12, 0, -0.05);
+      const greenNav = makeNavSprite('#22c55e', 0.58);
+      greenNav.position.set(1.12, 0, -0.05);
+      const tailBeacon = makeNavSprite('#ff3b30', 0.78);
       tailBeacon.position.set(0, 0.46, 0.75);
-      const landingGlow = makeNavSprite('#fff7ed', 1.15);
+      const landingGlow = makeNavSprite('#fff7ed', 0.52);
       landingGlow.position.set(0, -0.1, 0.92);
 
       group.add(redNav, greenNav, tailBeacon, landingGlow);
@@ -969,6 +1166,12 @@ export class WorldEnvironment {
 
     // Axis tilt target
     this.targetAxis = isLobby ? 0 : state.axis;
+
+    // Swap procedural aerial terrain texture cleanly when airport changes
+    if (this.currentTerrainScenarioId !== scenario.id) {
+      this.currentTerrainScenarioId = scenario.id;
+      this.groundUniforms.uTerrainMap.value = this.textures.getAerialTerrainTexture(scenario.id);
+    }
 
     // Scenic elements toggle per airport (ridges ONLY on mountain/fjord airports OSL & PBH)
     this.fujiGroup.visible = this.targetAtmosphere.fuji;
@@ -1089,18 +1292,21 @@ export class WorldEnvironment {
     if (key === this.lastTrafficKey) return;
     this.lastTrafficKey = key;
 
-    // Build target slots for every traffic aircraft on or ahead of current approachPos
+    // Spread traffic aircraft cleanly across Left & Right windshield panes (NEVER hiding behind center mullion!)
     const desiredPositions: THREE.Vector3[] = [];
+    let planeOrder = 0;
     for (let tileIdx = approachPos; tileIdx < approachTraffic.length; tileIdx++) {
       const count = approachTraffic[tileIdx] ?? 0;
       const relTile = tileIdx - approachPos;
       for (let k = 0; k < count; k++) {
         if (desiredPositions.length >= this.trafficPool.length) break;
-        const z = -15 - relTile * 9.5 - k * 2.2;
-        const spread = count === 1 ? 0 : (k - (count - 1) / 2) * 3.1;
-        const x = spread + Math.sin(tileIdx * 2.1 + k) * 0.65;
-        const y = 1.9 + relTile * 0.32 + (k % 2) * 0.55;
+        const side = planeOrder % 2 === 0 ? -1 : 1;
+        const lane = Math.floor(planeOrder / 2) % 3;
+        const z = -18 - relTile * 10.5 - k * 3.8;
+        const x = side * (2.8 + lane * 2.35 + (relTile % 2) * 0.75);
+        const y = 0.65 + relTile * 0.42 + (k % 2) * 0.85;
         desiredPositions.push(new THREE.Vector3(x, y, z));
+        planeOrder += 1;
       }
     }
 
@@ -1129,8 +1335,9 @@ export class WorldEnvironment {
 
   public setFastMode(fast: boolean): void {
     this.skyUniforms.uFastMode.value = fast ? 1.0 : 0.0;
+    // Keep 12 lush clouds even in fast mode so sky always feels full and atmospheric
     for (let i = 0; i < this.clouds.length; i++) {
-      this.clouds[i].sprite.visible = !fast || i < 9;
+      this.clouds[i].sprite.visible = !fast || i < 12;
     }
   }
 
@@ -1164,17 +1371,16 @@ export class WorldEnvironment {
     );
     this.skyUniforms.uEmergencyTint.value = this.emergencyTint;
 
-    this.groundMat.color.lerp(this.targetAtmosphere.groundColor, colorLerp);
-    this.groundMat.roughness = THREE.MathUtils.lerp(
-      this.groundMat.roughness,
-      this.targetAtmosphere.waterMode ? 0.28 : 0.9,
-      colorLerp
-    );
-    this.groundMat.metalness = THREE.MathUtils.lerp(
-      this.groundMat.metalness,
-      this.targetAtmosphere.waterMode ? 0.55 : 0.08,
-      colorLerp
-    );
+    this.groundUniforms.uHorizonColor.value.lerp(this.targetAtmosphere.horizonColor, colorLerp);
+    this.groundUniforms.uUvScroll.value = (this.groundUniforms.uUvScroll.value + safeDt * 0.014 * this.flightSpeed) % 1.0;
+
+    if (this.atcBeaconSprite) {
+      const flash = 0.4 + 0.6 * Math.pow(0.5 + 0.5 * Math.sin(elapsed * 3.2), 3);
+      (this.atcBeaconSprite.material as THREE.SpriteMaterial).opacity = flash;
+      const bs = 1.4 + flash * 1.1;
+      this.atcBeaconSprite.scale.set(bs, bs, 1);
+    }
+
     for (const rMat of this.ridgeMaterials) {
       rMat.uniforms.uBaseColor.value.lerp(this.targetAtmosphere.terrainColor, colorLerp);
       rMat.uniforms.uPeakColor.value.lerp(this.targetAtmosphere.peakColor, colorLerp);

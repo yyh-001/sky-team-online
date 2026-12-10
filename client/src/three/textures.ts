@@ -128,6 +128,7 @@ export class CockpitTextureBank {
   private disposed = false;
 
   private readonly diceFaceCache = new Map<string, THREE.CanvasTexture>();
+  private readonly terrainCache = new Map<string, THREE.CanvasTexture>();
 
   // Dynamic glass avionics canvases
   public readonly pfdTexture: THREE.CanvasTexture;
@@ -1435,6 +1436,362 @@ export class CockpitTextureBank {
     this.ecamTexture.needsUpdate = true;
   }
 
+  /**
+   * Generates a crisp Airbus/Boeing MCP Autopilot glareshield panel texture.
+   */
+  public createMcpPanelTexture(): THREE.CanvasTexture {
+    const w = 1024;
+    const h = 112;
+    const [canvas, ctx] = makeCanvas(w, h);
+
+    ctx.fillStyle = '#141b26';
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle hairline recessed bezel
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(4, 4, w - 8, h - 8);
+
+    // 4 Autopilot digital LED readout windows (SPD / HDG / ALT / V/S)
+    const windows: Array<{ x: number; label: string; val: string }> = [
+      { x: 140, label: 'IAS / MACH', val: '142' },
+      { x: 350, label: 'HDG / TRK', val: '240°' },
+      { x: 674, label: 'ALTITUDE', val: '6000' },
+      { x: 884, label: 'V / S', val: '-0700' },
+    ];
+
+    for (const win of windows) {
+      ctx.fillStyle = '#070b12';
+      drawRoundedRect(ctx, win.x - 68, 36, 136, 48, 6);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(100, 116, 139, 0.45)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '700 17px "Consolas", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(win.label, win.x, 21);
+
+      ctx.fillStyle = '#fbbf24';
+      ctx.font = '800 32px "Consolas", monospace';
+      ctx.fillText(win.val, win.x, 62);
+    }
+
+    // Center AP mode illuminated buttons (AP1 / AP2 / LOC / APPR)
+    const modes = ['A/P 1', 'A/P 2', 'LOC', 'APPR'];
+    modes.forEach((m, idx) => {
+      const bx = 468 + idx * 54 - 24;
+      const by = 40;
+      ctx.fillStyle = '#0d1a16';
+      drawRoundedRect(ctx, bx, by, 48, 42, 5);
+      ctx.fill();
+      ctx.strokeStyle = '#22c55e';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.fillStyle = '#4ade80';
+      ctx.fillRect(bx + 10, by + 7, 28, 5);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = '800 13px "Consolas", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(m, bx + 24, by + 28);
+    });
+
+    ctx.fillStyle = '#64748b';
+    ctx.font = '700 15px "Consolas", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('FLIGHT CONTROL UNIT · ILS CAT III', w / 2, 20);
+
+    return this.registerTexture(new THREE.CanvasTexture(canvas), true);
+  }
+
+  /**
+   * Generates backlit outer dashboard standby instruments (left ISIS/Clock, right Landing/Pressurization).
+   */
+  public createSideInstrumentTexture(side: 'pilot' | 'copilot'): THREE.CanvasTexture {
+    const w = 256;
+    const h = 256;
+    const [canvas, ctx] = makeCanvas(w, h);
+
+    ctx.fillStyle = '#101722';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = side === 'pilot' ? 'rgba(56, 189, 248, 0.35)' : 'rgba(249, 115, 22, 0.35)';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(5, 5, w - 10, h - 10);
+
+    if (side === 'pilot') {
+      // Standby Clock & Baro Pressure
+      ctx.fillStyle = '#7dd3fc';
+      ctx.font = '800 20px "Consolas", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('CHRONO · QNH', w / 2, 30);
+
+      // Circular aviation chrono dial
+      ctx.beginPath();
+      ctx.arc(w / 2, 118, 62, 0, Math.PI * 2);
+      ctx.fillStyle = '#070c14';
+      ctx.fill();
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        ctx.strokeStyle = i % 3 === 0 ? '#e2e8f0' : '#475569';
+        ctx.lineWidth = i % 3 === 0 ? 3 : 2;
+        ctx.beginPath();
+        ctx.moveTo(w / 2 + Math.cos(a) * 48, 118 + Math.sin(a) * 48);
+        ctx.lineTo(w / 2 + Math.cos(a) * 58, 118 + Math.sin(a) * 58);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#38bdf8';
+      ctx.font = '800 26px "Consolas", monospace';
+      ctx.fillText('18:42', w / 2, 125);
+
+      ctx.fillStyle = '#070c14';
+      ctx.fillRect(24, 198, w - 48, 40);
+      ctx.fillStyle = '#4ade80';
+      ctx.font = '800 24px "Consolas", monospace';
+      ctx.fillText('QNH 1013', w / 2, 225);
+    } else {
+      // Right Cabin Pressurization & HYD / ELEC annunciator matrix
+      ctx.fillStyle = '#fdba74';
+      ctx.font = '800 20px "Consolas", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('SYS · HYD / CABIN', w / 2, 30);
+
+      const items: Array<[string, string, string]> = [
+        ['HYD G+B', '3000 PSI', '#4ade80'],
+        ['ELEC AC', 'NORMAL', '#4ade80'],
+        ['ANTI-ICE', 'ARMED', '#38bdf8'],
+        ['CAB ALT', '1200 FT', '#fbbf24'],
+      ];
+      items.forEach(([k, v, c], idx) => {
+        const y = 66 + idx * 45;
+        ctx.fillStyle = '#070c14';
+        ctx.fillRect(18, y - 16, w - 36, 36);
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '700 17px "Consolas", monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText(k, 28, y + 6);
+        ctx.fillStyle = c;
+        ctx.font = '800 18px "Consolas", monospace';
+        ctx.textAlign = 'right';
+        ctx.fillText(v, w - 28, y + 6);
+      });
+    }
+
+    return this.registerTexture(new THREE.CanvasTexture(canvas), true);
+  }
+
+  /**
+   * Generates a crisp backlit side-console avionics / circuit-breaker accent texture.
+   */
+  public createSideConsoleTexture(side: 'pilot' | 'copilot'): THREE.CanvasTexture {
+    const w = 256;
+    const h = 512;
+    const [canvas, ctx] = makeCanvas(w, h);
+
+    ctx.fillStyle = '#18202c';
+    ctx.fillRect(0, 0, w, h);
+
+    const accent = side === 'pilot' ? '#38bdf8' : '#fb923c';
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(6, 6, w - 12, h - 12);
+
+    ctx.fillStyle = accent;
+    ctx.fillRect(14, 18, w - 28, 6);
+    ctx.font = '800 22px "Consolas", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(side === 'pilot' ? 'CAPT SIDE PANEL' : 'F/O SIDE PANEL', w / 2, 52);
+
+    // Backlit avionics toggle matrix & illuminated indicators
+    for (let row = 0; row < 7; row++) {
+      const y = 92 + row * 56;
+      ctx.fillStyle = '#0b111b';
+      drawRoundedRect(ctx, 22, y, w - 44, 42, 6);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(100, 116, 139, 0.35)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      for (let col = 0; col < 3; col++) {
+        const cx = 56 + col * 72;
+        ctx.beginPath();
+        ctx.arc(cx, y + 21, 9, 0, Math.PI * 2);
+        ctx.fillStyle = (row + col) % 3 === 0 ? accent : '#334155';
+        ctx.fill();
+        ctx.strokeStyle = '#64748b';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+    }
+
+    return this.registerTexture(new THREE.CanvasTexture(canvas), true);
+  }
+
+  /**
+   * Generates and caches a crisp 512x512 procedural aerial terrain map per airport
+   * (winding river/coastline, snowy fields or metro road grids, warm amber street clusters).
+   */
+  public getAerialTerrainTexture(scenarioId: string): THREE.CanvasTexture {
+    const cached = this.terrainCache.get(scenarioId);
+    if (cached) return cached;
+
+    const size = 512;
+    const [canvas, ctx] = makeCanvas(size, size);
+
+    const palettes: Record<
+      string,
+      { base: string; patchA: string; patchB: string; water: string; road: string; urban: number; river: boolean }
+    > = {
+      yul: {
+        base: '#2b3a4d',
+        patchA: '#3e536b',
+        patchB: '#223041',
+        water: '#152b44',
+        road: 'rgba(253, 212, 138, 0.48)',
+        urban: 1.0,
+        river: true,
+      },
+      lhr: {
+        base: '#1e2430',
+        patchA: '#2a3342',
+        patchB: '#19212c',
+        water: '#16253b',
+        road: 'rgba(251, 184, 108, 0.56)',
+        urban: 1.35,
+        river: true,
+      },
+      hnd: {
+        base: '#0d213d',
+        patchA: '#132d52',
+        patchB: '#1c2638',
+        water: '#0a1c36',
+        road: 'rgba(255, 198, 128, 0.62)',
+        urban: 1.2,
+        river: false,
+      },
+      osl: {
+        base: '#223548',
+        patchA: '#355069',
+        patchB: '#182838',
+        water: '#10293e',
+        road: 'rgba(186, 230, 253, 0.35)',
+        urban: 0.55,
+        river: true,
+      },
+      kef: {
+        base: '#162938',
+        patchA: '#284558',
+        patchB: '#0f202d',
+        water: '#0a1f30',
+        road: 'rgba(125, 211, 252, 0.32)',
+        urban: 0.25,
+        river: false,
+      },
+      pbh: {
+        base: '#293545',
+        patchA: '#38485c',
+        patchB: '#1f2a38',
+        water: '#1a3b52',
+        road: 'rgba(253, 224, 150, 0.42)',
+        urban: 0.4,
+        river: true,
+      },
+    };
+
+    const pal = palettes[scenarioId] ?? palettes.yul;
+    ctx.fillStyle = pal.base;
+    ctx.fillRect(0, 0, size, size);
+
+    let seed = scenarioId.charCodeAt(0) * 997 + 131;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    // Organic terrain / snowfield / coastal land patches
+    for (let i = 0; i < 95; i++) {
+      const px = rand() * size;
+      const py = rand() * size;
+      const rw = 26 + rand() * 90;
+      const rh = 18 + rand() * 68;
+      ctx.fillStyle = rand() > 0.45 ? pal.patchA : pal.patchB;
+      ctx.globalAlpha = 0.42;
+      ctx.beginPath();
+      ctx.ellipse(px, py, rw, rh, rand() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1.0;
+
+    // Winding River (St. Lawrence / Thames / Fjord / Paro Chhu) or Tokyo Bay water half
+    if (pal.river) {
+      ctx.save();
+      ctx.strokeStyle = pal.water;
+      ctx.lineWidth = scenarioId === 'yul' || scenarioId === 'osl' ? 52 : 34;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(0, size * 0.36);
+      ctx.bezierCurveTo(size * 0.3, size * 0.22, size * 0.68, size * 0.56, size, size * 0.42);
+      ctx.stroke();
+
+      // Subtle glossy water sheen along river center
+      ctx.strokeStyle = 'rgba(186, 230, 253, 0.16)';
+      ctx.lineWidth = 10;
+      ctx.stroke();
+      ctx.restore();
+    } else if (scenarioId === 'hnd') {
+      // Shimmering Tokyo Bay + glowing harbor waterfront on left/right edges
+      ctx.fillStyle = '#182234';
+      ctx.fillRect(0, 0, size * 0.28, size);
+      ctx.fillRect(size * 0.74, 0, size * 0.26, size);
+    }
+
+    // Arterial lighted avenues & warm suburban blocks (replaces random scattered dots!)
+    const roadCount = Math.round(14 * pal.urban);
+    ctx.strokeStyle = pal.road;
+    ctx.lineWidth = 2;
+    for (let i = 0; i < roadCount; i++) {
+      const horiz = rand() > 0.45;
+      const pos = rand() * size;
+      ctx.beginPath();
+      if (horiz) {
+        ctx.moveTo(0, pos);
+        ctx.lineTo(size, pos + (rand() - 0.5) * 40);
+      } else {
+        ctx.moveTo(pos, 0);
+        ctx.lineTo(pos + (rand() - 0.5) * 40, size);
+      }
+      ctx.stroke();
+    }
+
+    // Warm glowing city district light clusters
+    const clusterCount = Math.round(28 * pal.urban);
+    for (let c = 0; c < clusterCount; c++) {
+      const cx = rand() * size;
+      const cy = rand() * size;
+      // Keep center airport corridor clean
+      if (Math.abs(cx - size * 0.5) < 42) continue;
+      for (let d = 0; d < 10; d++) {
+        const dx = cx + (rand() - 0.5) * 34;
+        const dy = cy + (rand() - 0.5) * 28;
+        ctx.fillStyle = rand() > 0.25 ? 'rgba(254, 215, 140, 0.78)' : 'rgba(186, 230, 253, 0.65)';
+        ctx.fillRect(dx, dy, 2.5, 2.5);
+      }
+    }
+
+    const tex = this.registerTexture(new THREE.CanvasTexture(canvas), true);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(3, 3);
+    this.terrainCache.set(scenarioId, tex);
+    return tex;
+  }
+
   public dispose(): void {
     this.disposed = true;
     for (const tex of this.textures) {
@@ -1442,5 +1799,6 @@ export class CockpitTextureBank {
     }
     this.textures.length = 0;
     this.diceFaceCache.clear();
+    this.terrainCache.clear();
   }
 }
