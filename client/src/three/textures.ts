@@ -208,14 +208,15 @@ export class CockpitTextureBank {
     // Seamlessly upgrade procedural fallbacks with Nano Banana 3 PBR albedo maps + luminance-derived bump/roughness
     this.loadNanoPBRTextures();
 
-    // Hi-DPI 2x Retina backing canvases (1024x512) for razor-sharp PFD, ND Radar & ECAM avionics screens!
-    [this.pfdCanvas, this.pfdCtx] = makeCanvas(1024, 512);
+    // Exact 1:1 square-texel 2x Retina backing canvases matching Tier B MIP PlaneGeometry aspects:
+    // PFD & ECAM: 1.00 x 0.38 (2.6316:1) -> 1348x512; ND Radar: 1.06 x 0.38 (2.7895:1) -> 1428x512!
+    [this.pfdCanvas, this.pfdCtx] = makeCanvas(1348, 512);
     this.pfdTexture = this.registerTexture(new THREE.CanvasTexture(this.pfdCanvas), true);
 
-    [this.radarCanvas, this.radarCtx] = makeCanvas(1024, 512);
+    [this.radarCanvas, this.radarCtx] = makeCanvas(1428, 512);
     this.radarTexture = this.registerTexture(new THREE.CanvasTexture(this.radarCanvas), true);
 
-    [this.ecamCanvas, this.ecamCtx] = makeCanvas(1024, 512);
+    [this.ecamCanvas, this.ecamCtx] = makeCanvas(1348, 512);
     this.ecamTexture = this.registerTexture(new THREE.CanvasTexture(this.ecamCanvas), true);
   }
 
@@ -1129,201 +1130,238 @@ export class CockpitTextureBank {
 
   /**
    * Generates a restrained, authentic Airbus/Boeing silk-screened cockpit section label plate
-   * (matte dark slate panel + baked bevel shadow + crisp bone-white stencil typography — zero neon glow).
+   * with EXACT 1:1 square texels matching `worldAspect = effectiveWorldW / effectiveWorldH` (ZERO stretched fonts!).
    */
   public createLabelPlateTexture(
     title: string,
     subtitle: string,
     accentHex: string,
-    width = 512,
-    height = 112
+    worldAspect = 8.0
   ): THREE.CanvasTexture {
-    // 2x HiDPI Retina CanvasTexture (1024x224) for razor-sharp sloped console section headers!
-    const [canvas, ctx] = makeCanvas(width * 2, height * 2);
-    ctx.setTransform(2, 0, 0, 2, 0, 0);
+    const height = 112;
+    const width = Math.max(240, Math.min(1800, Math.round(height * worldAspect)));
+    const scale = width > 1024 ? 1.5 : 2;
+    const [canvas, ctx] = makeCanvas(Math.round(width * scale), Math.round(height * scale));
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
 
-    // Matte anodized slate backing matching surrounding aerospace metal
     const bg = ctx.createLinearGradient(0, 0, 0, height);
     bg.addColorStop(0, '#161e2a');
     bg.addColorStop(1, '#101620');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, width, height);
 
-    // Subtle recessed chamfer bezel
     drawRoundedRect(ctx, 3, 3, width - 6, height - 6, 6);
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    // Restrained machined color tab on left edge
     ctx.fillStyle = accentHex;
-    ctx.globalAlpha = 0.9;
-    ctx.fillRect(14, 18, 7, height - 36);
+    ctx.globalAlpha = 0.92;
+    ctx.fillRect(16, 18, 8, height - 36);
     ctx.globalAlpha = 1.0;
 
-    // Crisp high-contrast bone-white aviation silkscreen stencil text
-    ctx.fillStyle = '#f1f5f9';
-    ctx.font = '800 40px "Segoe UI", system-ui, sans-serif';
-    ctx.textAlign = 'left';
+    // Wide label plates (> 6:1) place title left & subtitle right-aligned on ONE crisp tall line -> HUGE legibility!
+    const singleRowLayout = Boolean(subtitle) && width >= 660;
     ctx.textBaseline = 'middle';
-    ctx.fillText(title, 34, subtitle ? height * 0.38 : height * 0.52);
-
-    if (subtitle) {
-      ctx.fillStyle = '#b4c2d4';
-      ctx.font = '700 24px "Consolas", "Segoe UI", monospace';
+    if (singleRowLayout) {
+      ctx.fillStyle = '#f1f5f9';
+      ctx.font = '800 48px "Segoe UI", system-ui, sans-serif';
       ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(subtitle, 34, height * 0.76);
+      ctx.fillText(title, 38, height * 0.52);
+
+      ctx.fillStyle = '#b4c2d4';
+      ctx.font = '800 30px "Consolas", "Segoe UI", monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText(subtitle, width - 26, height * 0.52);
+    } else {
+      ctx.fillStyle = '#f1f5f9';
+      ctx.font = '800 42px "Segoe UI", system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(title, 34, subtitle ? height * 0.37 : height * 0.52);
+
+      if (subtitle) {
+        ctx.fillStyle = '#b4c2d4';
+        ctx.font = '700 26px "Consolas", "Segoe UI", monospace';
+        ctx.fillText(subtitle, 34, height * 0.76);
+      }
     }
 
     return this.registerTexture(new THREE.CanvasTexture(canvas), true);
   }
 
   /**
-   * Generates a realistic machined recessed die socket well with baked inner AO bevel & crisp 512x512 silkscreen legend.
+   * Generates a realistic machined recessed die socket well with baked inner AO bevel & exact 1:1 square-texel legend.
    */
   public createSocketFloorTexture(
     topLabel: string,
     centerHint: string,
     accentHex: string,
-    mandatory = false
+    mandatory = false,
+    worldAspect = 1.119
   ): THREE.CanvasTexture {
-    const size = 256;
-    // 2x HiDPI Retina CanvasTexture (512x512) -> ultra-crisp numbers on 40-deg sloped sockets!
-    const [canvas, ctx] = makeCanvas(size * 2, size * 2);
+    const h = 256;
+    const w = Math.round(h * worldAspect);
+    const [canvas, ctx] = makeCanvas(w * 2, h * 2);
     ctx.setTransform(2, 0, 0, 2, 0, 0);
 
-    // Deep anodized recessed metal cavity with baked inner crevice ambient occlusion
     ctx.fillStyle = '#0c1118';
-    ctx.fillRect(0, 0, size, size);
+    ctx.fillRect(0, 0, w, h);
 
     const aoTop = ctx.createLinearGradient(0, 0, 0, 34);
     aoTop.addColorStop(0, 'rgba(0, 0, 0, 0.85)');
     aoTop.addColorStop(1, 'rgba(0, 0, 0, 0)');
     ctx.fillStyle = aoTop;
-    ctx.fillRect(0, 0, size, 34);
+    ctx.fillRect(0, 0, w, 34);
 
     const aoLeft = ctx.createLinearGradient(0, 0, 30, 0);
     aoLeft.addColorStop(0, 'rgba(0, 0, 0, 0.75)');
     aoLeft.addColorStop(1, 'rgba(0, 0, 0, 0)');
     ctx.fillStyle = aoLeft;
-    ctx.fillRect(0, 0, 30, size);
+    ctx.fillRect(0, 0, 30, h);
 
-    // Subtle machined crosshair engraving
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.1)';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(size / 2, 24);
-    ctx.lineTo(size / 2, size - 24);
-    ctx.moveTo(24, size / 2);
-    ctx.lineTo(size - 24, size / 2);
+    ctx.moveTo(w / 2, 24);
+    ctx.lineTo(w / 2, h - 24);
+    ctx.moveTo(24, h / 2);
+    ctx.lineTo(w - 24, h / 2);
     ctx.stroke();
 
-    // Restrained thin alignment corner ticks
     const b = 26;
     const m = 22;
     ctx.strokeStyle = accentHex;
-    ctx.globalAlpha = mandatory ? 0.75 : 0.48;
+    ctx.globalAlpha = mandatory ? 0.78 : 0.5;
     ctx.lineWidth = mandatory ? 4.5 : 3.5;
     ctx.beginPath();
     ctx.moveTo(m, m + b);
     ctx.lineTo(m, m);
     ctx.lineTo(m + b, m);
-    ctx.moveTo(size - m - b, m);
-    ctx.lineTo(size - m, m);
-    ctx.lineTo(size - m, m + b);
-    ctx.moveTo(m, size - m - b);
-    ctx.lineTo(m, size - m);
-    ctx.lineTo(m + b, size - m);
-    ctx.moveTo(size - m - b, size - m);
-    ctx.lineTo(size - m, size - m);
-    ctx.lineTo(size - m, size - m - b);
+    ctx.moveTo(w - m - b, m);
+    ctx.lineTo(w - m, m);
+    ctx.lineTo(w - m, m + b);
+    ctx.moveTo(m, h - m - b);
+    ctx.lineTo(m, h - m);
+    ctx.lineTo(m + b, h - m);
+    ctx.moveTo(w - m - b, h - m);
+    ctx.lineTo(w - m, h - m);
+    ctx.lineTo(w - m, h - m - b);
     ctx.stroke();
     ctx.globalAlpha = 1.0;
 
-    // Top stencil micro-label
     ctx.fillStyle = '#b4c2d4';
     ctx.font = '800 28px "Consolas", "Segoe UI", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(topLabel, size / 2, 54);
+    ctx.fillText(topLabel, w / 2, 54);
 
-    // Center silkscreen requirement value (razor-sharp bone-white typography!)
     ctx.fillStyle = '#f8fafc';
-    ctx.font = '800 66px "Consolas", "Segoe UI", sans-serif';
-    ctx.fillText(centerHint, size / 2, size * 0.56);
+    ctx.font = '800 68px "Consolas", "Segoe UI", sans-serif';
+    ctx.fillText(centerHint, w / 2, h * 0.56);
 
     if (mandatory) {
       ctx.fillStyle = '#f59e0b';
       ctx.font = '800 22px "Segoe UI", sans-serif';
-      ctx.fillText('REQUIRED · 必放', size / 2, size - 34);
+      ctx.fillText('REQUIRED · 必放', w / 2, h - 34);
     }
 
     return this.registerTexture(new THREE.CanvasTexture(canvas), true);
   }
 
   /**
-   * Generates a crisp 2x HiDPI backlit VHF Radio frequency display texture (1024x256).
+   * Generates a crisp 1:1 square-texel backlit VHF Radio frequency display texture.
    */
-  public createRadioDisplayTexture(freq: string, roleLabel: string, accentHex: string): THREE.CanvasTexture {
-    const [canvas, ctx] = makeCanvas(1024, 256);
-    ctx.setTransform(2, 0, 0, 2, 0, 0);
-    ctx.fillStyle = '#050a12';
-    ctx.fillRect(0, 0, 512, 128);
+  public createRadioDisplayTexture(
+    freq: string,
+    roleLabel: string,
+    accentHex: string,
+    worldAspect = 4.62
+  ): THREE.CanvasTexture {
+    const h = 128;
+    const w = Math.max(460, Math.round(h * worldAspect));
+    const scale = w > 900 ? 1.5 : 2;
+    const [canvas, ctx] = makeCanvas(Math.round(w * scale), Math.round(h * scale));
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
 
-    drawRoundedRect(ctx, 6, 6, 500, 116, 10);
-    ctx.strokeStyle = 'rgba(100, 116, 139, 0.45)';
+    ctx.fillStyle = '#050a12';
+    ctx.fillRect(0, 0, w, h);
+
+    drawRoundedRect(ctx, 6, 6, w - 12, h - 12, 10);
+    ctx.strokeStyle = 'rgba(100, 116, 139, 0.48)';
     ctx.lineWidth = 3;
     ctx.stroke();
 
-    ctx.fillStyle = accentHex;
-    ctx.font = '700 24px "Consolas", monospace';
-    ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(roleLabel, 24, 34);
+    if (w >= 820) {
+      ctx.fillStyle = accentHex;
+      ctx.font = '800 32px "Consolas", monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText(roleLabel, 28, h * 0.52);
 
-    ctx.fillStyle = '#22c55e';
-    ctx.font = '700 22px "Consolas", monospace';
-    ctx.textAlign = 'right';
-    ctx.fillText('ATC ACTIVE', 488, 34);
+      ctx.save();
+      ctx.shadowColor = accentHex;
+      ctx.shadowBlur = 10;
+      ctx.fillStyle = '#f0f9ff';
+      ctx.font = '800 64px "Consolas", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${freq} MHz`, w * 0.52, h * 0.53);
+      ctx.restore();
 
-    ctx.save();
-    ctx.shadowColor = '#38bdf8';
-    ctx.shadowBlur = 12;
-    ctx.fillStyle = '#e0f2fe';
-    ctx.font = '800 54px "Consolas", monospace';
-    ctx.textAlign = 'left';
-    ctx.fillText(freq, 24, 86);
-    ctx.restore();
+      ctx.fillStyle = '#4ade80';
+      ctx.font = '800 28px "Consolas", monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText('ATC ACTIVE', w - 28, h * 0.52);
+    } else {
+      ctx.fillStyle = accentHex;
+      ctx.font = '800 26px "Consolas", monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText(roleLabel, 24, 34);
 
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.8)';
-    ctx.font = '700 24px "Consolas", monospace';
-    ctx.textAlign = 'right';
-    ctx.fillText('MHz', 488, 90);
+      ctx.fillStyle = '#4ade80';
+      ctx.font = '800 24px "Consolas", monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText('ATC ACTIVE', w - 24, 34);
+
+      ctx.save();
+      ctx.shadowColor = accentHex;
+      ctx.shadowBlur = 10;
+      ctx.fillStyle = '#f0f9ff';
+      ctx.font = '800 56px "Consolas", monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText(freq, 24, 88);
+      ctx.restore();
+
+      ctx.fillStyle = 'rgba(180, 194, 212, 0.88)';
+      ctx.font = '800 26px "Consolas", monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText('MHz', w - 24, 90);
+    }
 
     return this.registerTexture(new THREE.CanvasTexture(canvas), true);
   }
 
   /**
-   * Generates the Speed / Aero / Brake gauge scale strip texture (2..12).
+   * Generates the Speed / Aero / Brake gauge scale strip texture (2..12) at exact 7.575:1 square texels!
    */
   public createSpeedScaleTexture(): THREE.CanvasTexture {
-    const [canvas, ctx] = makeCanvas(1024, 160);
-    ctx.fillStyle = '#070c16';
-    ctx.fillRect(0, 0, 1024, 160);
+    const w = 1212;
+    const h = 160;
+    const [canvas, ctx] = makeCanvas(Math.round(w * 1.5), Math.round(h * 1.5));
+    ctx.setTransform(1.5, 0, 0, 1.5, 0, 0);
 
-    drawRoundedRect(ctx, 4, 4, 1016, 152, 14);
+    ctx.fillStyle = '#070c16';
+    ctx.fillRect(0, 0, w, h);
+
+    drawRoundedRect(ctx, 4, 4, w - 8, h - 8, 14);
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
     ctx.lineWidth = 4;
     ctx.stroke();
 
-    // Subtle colored speed zones
-    const padX = 56;
-    const span = 1024 - padX * 2;
+    const padX = 64;
+    const span = w - padX * 2;
     const xForVal = (v: number) => padX + ((v - 2) / 10) * span;
 
-    // 2..4 green slow, 5..8 blue-amber cruise, 9..12 fast orange/red
-    const grad = ctx.createLinearGradient(padX, 0, 1024 - padX, 0);
+    const grad = ctx.createLinearGradient(padX, 0, w - padX, 0);
     grad.addColorStop(0, 'rgba(34, 197, 94, 0.30)');
     grad.addColorStop(0.35, 'rgba(14, 165, 233, 0.30)');
     grad.addColorStop(0.7, 'rgba(249, 115, 22, 0.30)');
@@ -1331,7 +1369,6 @@ export class CockpitTextureBank {
     ctx.fillStyle = grad;
     ctx.fillRect(padX, 62, span, 34);
 
-    // Tick marks & numbers 2..12
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     for (let v = 2; v <= 12; v++) {
@@ -1343,13 +1380,13 @@ export class CockpitTextureBank {
       ctx.lineTo(x, 102);
       ctx.stroke();
 
-      ctx.fillStyle = '#f1f5f9';
-      ctx.font = '800 32px "Consolas", monospace';
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = '800 34px "Consolas", monospace';
       ctx.fillText(String(v), x, 130);
     }
 
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '700 22px "Segoe UI", sans-serif';
+    ctx.fillStyle = '#b4c2d4';
+    ctx.font = '800 24px "Segoe UI", sans-serif';
     ctx.textAlign = 'left';
     ctx.fillText('ENG SPEED 2-12 · AERO / BRAKE', padX, 28);
 
@@ -1394,111 +1431,108 @@ export class CockpitTextureBank {
   private drawPfd(state: ClientGameState | null, scenario: AirportScenario): void {
     const ctx = this.pfdCtx;
     ctx.setTransform(2, 0, 0, 2, 0, 0);
-    const w = 512;
+    // Exact 2.6316:1 logical canvas matching 1.00 x 0.38 PFD screen (1:1 upright fonts!)
+    const w = 674;
     const h = 256;
 
     ctx.fillStyle = '#060c18';
     ctx.fillRect(0, 0, w, h);
 
-    // Subtle glass grid border
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.4)';
     ctx.lineWidth = 3;
     ctx.strokeRect(4, 4, w - 8, h - 8);
 
-    // Top ICAO header
     ctx.fillStyle = '#0f1d32';
     ctx.fillRect(6, 6, w - 12, 42);
     ctx.fillStyle = '#38bdf8';
     ctx.font = '800 26px "Consolas", monospace';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(`PFD · ${scenario.code}`, 18, 28);
+    ctx.fillText(`PFD · ${scenario.code}`, 20, 27);
 
-    ctx.fillStyle = '#e2e8f0';
-    ctx.font = '700 20px "Consolas", monospace';
+    ctx.fillStyle = '#f1f5f9';
+    ctx.font = '800 22px "Consolas", monospace';
     ctx.textAlign = 'right';
     const roundText = state && state.phase !== 'lobby' ? `ROUND ${state.round}/7` : 'STANDBY CRUISE';
-    ctx.fillText(roundText, w - 18, 28);
+    ctx.fillText(roundText, w - 20, 27);
 
-    // Left: Speed readout
     const spd = state?.lastSpeed ?? 6;
     ctx.fillStyle = '#0b1526';
-    ctx.fillRect(18, 64, 118, 126);
+    ctx.fillRect(20, 62, 168, 128);
     ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
     ctx.lineWidth = 2;
-    ctx.strokeRect(18, 64, 118, 126);
+    ctx.strokeRect(20, 62, 168, 128);
     ctx.fillStyle = '#7dd3fc';
-    ctx.font = '700 18px "Consolas", monospace';
+    ctx.font = '800 20px "Consolas", monospace';
     ctx.textAlign = 'center';
-    ctx.fillText('SPD', 77, 86);
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = '800 44px "Consolas", monospace';
-    ctx.fillText(String(spd), 77, 134);
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '700 16px "Consolas", monospace';
-    ctx.fillText(`B${state?.blueAero ?? 4} / O${state?.orangeAero ?? 8}`, 77, 174);
+    ctx.fillText('SPD', 104, 84);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 48px "Consolas", monospace';
+    ctx.fillText(String(spd), 104, 132);
+    ctx.fillStyle = '#b4c2d4';
+    ctx.font = '800 18px "Consolas", monospace';
+    ctx.fillText(`B${state?.blueAero ?? 4} / O${state?.orangeAero ?? 8}`, 104, 173);
 
-    // Center mini digital attitude box
     const axis = state?.axis ?? 0;
+    const attX = 208;
+    const attW = 258;
+    const attCx = attX + attW / 2;
     ctx.save();
     ctx.beginPath();
-    ctx.rect(154, 64, 198, 126);
+    ctx.rect(attX, 62, attW, 128);
     ctx.clip();
-    ctx.translate(253, 127);
+    ctx.translate(attCx, 126);
     ctx.rotate((axis * 16 * Math.PI) / 180);
     ctx.fillStyle = '#0369a1';
-    ctx.fillRect(-140, -100, 280, 100);
+    ctx.fillRect(-180, -100, 360, 100);
     ctx.fillStyle = '#7c2d12';
-    ctx.fillRect(-140, 0, 280, 100);
+    ctx.fillRect(-180, 0, 360, 100);
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(-140, -2, 280, 4);
+    ctx.fillRect(-180, -2, 360, 4);
     ctx.restore();
 
-    // Mini wings reticle
     ctx.strokeStyle = '#fbbf24';
     ctx.lineWidth = 4;
     ctx.beginPath();
-    ctx.moveTo(212, 127);
-    ctx.lineTo(240, 127);
-    ctx.lineTo(246, 135);
-    ctx.moveTo(294, 127);
-    ctx.lineTo(266, 127);
-    ctx.lineTo(260, 135);
+    ctx.moveTo(attCx - 44, 126);
+    ctx.lineTo(attCx - 14, 126);
+    ctx.lineTo(attCx - 8, 134);
+    ctx.moveTo(attCx + 44, 126);
+    ctx.lineTo(attCx + 14, 126);
+    ctx.lineTo(attCx + 8, 134);
     ctx.stroke();
 
-    ctx.strokeStyle = Math.abs(axis) >= 2 ? '#ef4444' : 'rgba(148, 163, 184, 0.5)';
+    ctx.strokeStyle = Math.abs(axis) >= 2 ? '#ef4444' : 'rgba(148, 163, 184, 0.55)';
     ctx.lineWidth = 2.5;
-    ctx.strokeRect(154, 64, 198, 126);
+    ctx.strokeRect(attX, 62, attW, 128);
 
-    // Right: Altitude tape
     const alt = state && state.phase !== 'lobby' ? state.altitude : 6000;
     ctx.fillStyle = '#0b1526';
-    ctx.fillRect(368, 64, 126, 126);
+    ctx.fillRect(486, 62, 168, 128);
     ctx.strokeStyle = 'rgba(34, 197, 94, 0.5)';
     ctx.lineWidth = 2;
-    ctx.strokeRect(368, 64, 126, 126);
+    ctx.strokeRect(486, 62, 168, 128);
     ctx.fillStyle = '#4ade80';
-    ctx.font = '700 18px "Consolas", monospace';
+    ctx.font = '800 20px "Consolas", monospace';
     ctx.textAlign = 'center';
-    ctx.fillText('ALT FT', 431, 86);
-    ctx.fillStyle = alt <= 1000 ? '#fbbf24' : '#f8fafc';
-    ctx.font = '800 38px "Consolas", monospace';
-    ctx.fillText(String(alt), 431, 134);
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '700 16px "Consolas", monospace';
-    ctx.fillText(`AXIS ${axis > 0 ? `+${axis}` : axis}`, 431, 174);
+    ctx.fillText('ALT FT', 570, 84);
+    ctx.fillStyle = alt <= 1000 ? '#fbbf24' : '#ffffff';
+    ctx.font = '800 42px "Consolas", monospace';
+    ctx.fillText(String(alt), 570, 132);
+    ctx.fillStyle = '#b4c2d4';
+    ctx.font = '800 18px "Consolas", monospace';
+    ctx.fillText(`AXIS ${axis > 0 ? `+${axis}` : axis}`, 570, 173);
 
-    // Bottom bar: Fuel / Wind status
     ctx.fillStyle = '#0c1628';
-    ctx.fillRect(18, 202, w - 36, 38);
-    ctx.font = '700 19px "Consolas", monospace';
+    ctx.fillRect(20, 202, w - 40, 38);
+    ctx.font = '800 21px "Consolas", monospace';
     ctx.textAlign = 'left';
 
     const wind = state?.currentWind ?? (scenario.modules.wind?.[0] ?? 0);
     ctx.fillStyle = wind !== 0 ? '#fbbf24' : '#38bdf8';
     ctx.fillText(
       wind === 0 ? 'WIND CALM' : `XWIND ${wind > 0 ? `+${wind} R` : `${wind} L`}`,
-      28,
+      32,
       221
     );
 
@@ -1506,15 +1540,15 @@ export class CockpitTextureBank {
       const pct = Math.max(0, Math.min(1, state.fuel / state.maxFuel));
       ctx.fillStyle = pct < 0.25 ? '#f87171' : '#38bdf8';
       ctx.textAlign = 'right';
-      ctx.fillText(`FUEL ${state.fuel}/${state.maxFuel}`, w - 28, 221);
+      ctx.fillText(`FUEL ${state.fuel}/${state.maxFuel}`, w - 32, 221);
     } else if (scenario.modules.iceBrakes) {
       ctx.fillStyle = '#7dd3fc';
       ctx.textAlign = 'right';
-      ctx.fillText('ICE RWY (-1 BRK)', w - 28, 221);
+      ctx.fillText('ICE RWY (-1 BRK)', w - 32, 221);
     } else {
       ctx.fillStyle = '#4ade80';
       ctx.textAlign = 'right';
-      ctx.fillText('ILS RWY 24L LOCK', w - 28, 221);
+      ctx.fillText('ILS RWY 24L LOCK', w - 32, 221);
     }
 
     this.pfdTexture.needsUpdate = true;
@@ -1523,50 +1557,48 @@ export class CockpitTextureBank {
   private drawRadar(state: ClientGameState | null, scenario: AirportScenario): void {
     const ctx = this.radarCtx;
     ctx.setTransform(2, 0, 0, 2, 0, 0);
-    const w = 512;
+    // Exact 2.7895:1 logical canvas matching 1.06 x 0.38 ND screen (true circular radar rings & 1:1 text!)
+    const w = 714;
     const h = 256;
 
     ctx.fillStyle = '#040a10';
     ctx.fillRect(0, 0, w, h);
 
-    ctx.strokeStyle = 'rgba(34, 197, 94, 0.35)';
+    ctx.strokeStyle = 'rgba(34, 197, 94, 0.38)';
     ctx.lineWidth = 3;
     ctx.strokeRect(4, 4, w - 8, h - 8);
 
-    // Radar sweep arcs centered at bottom
     const cx = w / 2;
-    const cy = h - 26;
+    const cy = h - 22;
     ctx.strokeStyle = 'rgba(34, 197, 94, 0.22)';
     ctx.lineWidth = 2;
-    for (const r of [64, 124, 184]) {
+    for (const r of [68, 134, 200]) {
       ctx.beginPath();
       ctx.arc(cx, cy, r, Math.PI, Math.PI * 2);
       ctx.stroke();
     }
 
-    // Approach corridor track line
     const traffic = state?.approachTraffic ?? scenario.approachTraffic;
     const pos = state?.approachPos ?? 0;
     const total = Math.max(1, traffic.length);
 
     ctx.fillStyle = '#4ade80';
-    ctx.font = '800 22px "Consolas", monospace';
+    ctx.font = '800 24px "Consolas", monospace';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(`ND APPROACH · ${scenario.code}`, 18, 26);
+    ctx.fillText(`ND APPROACH · ${scenario.code}`, 22, 28);
 
     const remainingTiles = Math.max(0, total - 1 - pos);
     ctx.fillStyle = remainingTiles === 0 ? '#fbbf24' : '#7dd3fc';
     ctx.textAlign = 'right';
-    ctx.fillText(remainingTiles === 0 ? 'AT RUNWAY' : `${remainingTiles} TILES TO RWY`, w - 18, 26);
+    ctx.fillText(remainingTiles === 0 ? 'AT RUNWAY' : `${remainingTiles} TILES TO RWY`, w - 22, 28);
 
-    // Draw approach strip tiles across radar
-    const padX = 44;
+    const padX = 56;
     const usableW = w - padX * 2;
     const step = total > 1 ? usableW / (total - 1) : usableW;
     const trackY = 148;
 
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.48)';
     ctx.lineWidth = 4;
     ctx.beginPath();
     ctx.moveTo(padX, trackY);
@@ -1580,17 +1612,16 @@ export class CockpitTextureBank {
       const count = traffic[i] ?? 0;
 
       ctx.beginPath();
-      ctx.arc(tx, trackY, isAirport ? 12 : 8, 0, Math.PI * 2);
+      ctx.arc(tx, trackY, isAirport ? 12 : 9, 0, Math.PI * 2);
       ctx.fillStyle = isHere ? '#38bdf8' : isAirport ? '#4ade80' : '#1e293b';
       ctx.fill();
       ctx.strokeStyle = isHere ? '#ffffff' : isAirport ? '#86efac' : '#475569';
       ctx.lineWidth = 2.5;
       ctx.stroke();
 
-      // Traffic blips above tile
       if (count > 0 && i >= pos) {
         for (let t = 0; t < count; t++) {
-          const bx = tx + (t - (count - 1) / 2) * 16;
+          const bx = tx + (t - (count - 1) / 2) * 18;
           const by = trackY - 34;
           ctx.fillStyle = '#f87171';
           ctx.beginPath();
@@ -1602,24 +1633,23 @@ export class CockpitTextureBank {
           ctx.fill();
         }
         ctx.fillStyle = '#fca5a5';
-        ctx.font = '800 18px "Consolas", monospace';
+        ctx.font = '800 20px "Consolas", monospace';
         ctx.textAlign = 'center';
         ctx.fillText(`×${count}`, tx, trackY - 56);
       }
 
-      ctx.fillStyle = isAirport ? '#4ade80' : '#94a3b8';
-      ctx.font = '700 16px "Consolas", monospace';
+      ctx.fillStyle = isAirport ? '#4ade80' : '#b4c2d4';
+      ctx.font = '800 18px "Consolas", monospace';
       ctx.textAlign = 'center';
       ctx.fillText(isAirport ? 'RWY' : String(i - pos >= 0 ? `+${i - pos}` : ''), tx, trackY + 26);
     }
 
-    // Ownship marker below current tile
     const shipX = padX + Math.min(pos, total - 1) * step;
     ctx.fillStyle = '#fbbf24';
     ctx.beginPath();
     ctx.moveTo(shipX, trackY + 46);
-    ctx.lineTo(shipX - 10, trackY + 62);
-    ctx.lineTo(shipX + 10, trackY + 62);
+    ctx.lineTo(shipX - 11, trackY + 62);
+    ctx.lineTo(shipX + 11, trackY + 62);
     ctx.closePath();
     ctx.fill();
 
@@ -1629,23 +1659,24 @@ export class CockpitTextureBank {
   private drawEcam(state: ClientGameState | null, scenario: AirportScenario): void {
     const ctx = this.ecamCtx;
     ctx.setTransform(2, 0, 0, 2, 0, 0);
-    const w = 512;
+    // Exact 2.6316:1 logical canvas matching 1.00 x 0.38 ECAM screen (1:1 upright fonts!)
+    const w = 674;
     const h = 256;
 
     ctx.fillStyle = '#060c18';
     ctx.fillRect(0, 0, w, h);
 
-    ctx.strokeStyle = 'rgba(249, 115, 22, 0.35)';
+    ctx.strokeStyle = 'rgba(249, 115, 22, 0.38)';
     ctx.lineWidth = 3;
     ctx.strokeRect(4, 4, w - 8, h - 8);
 
     ctx.fillStyle = '#1b1410';
     ctx.fillRect(6, 6, w - 12, 42);
     ctx.fillStyle = '#fb923c';
-    ctx.font = '800 24px "Consolas", monospace';
+    ctx.font = '800 26px "Consolas", monospace';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText('ECAM · LANDING CHECKLIST', 18, 28);
+    ctx.fillText('ECAM · LANDING CHECKLIST', 22, 27);
 
     const gearsCount = state ? state.gears.filter(Boolean).length : 0;
     const flapsCount = state ? state.flaps.filter(Boolean).length : 0;
@@ -1657,30 +1688,29 @@ export class CockpitTextureBank {
       ['LANDING GEAR', `${gearsCount} / 3`, gearsCount === 3],
       ['WING FLAPS', `${flapsCount} / 4`, flapsCount === 4],
       ['AUTOBRAKES', `THR ${state?.brakeThreshold ?? 0}`, brakesCount === 3],
-      ['COFFEE / REROLL', `☕${coffee}  ↻${rerolls}`, coffee > 0 || rerolls > 0],
+      ['COFFEE / REROLL', `☕${coffee}   ↻${rerolls}`, coffee > 0 || rerolls > 0],
     ];
 
     rows.forEach(([label, val, done], i) => {
-      const y = 78 + i * 42;
-      ctx.fillStyle = '#cbd5e1';
-      ctx.font = '700 22px "Consolas", monospace';
+      const y = 76 + i * 40;
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = '800 23px "Consolas", monospace';
       ctx.textAlign = 'left';
       ctx.fillText(label, 24, y);
 
       ctx.fillStyle = done ? '#4ade80' : '#fbbf24';
-      ctx.font = '800 24px "Consolas", monospace';
+      ctx.font = '800 25px "Consolas", monospace';
       ctx.textAlign = 'right';
       ctx.fillText(val, w - 24, y);
 
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.moveTo(22, y + 20);
-      ctx.lineTo(w - 22, y + 20);
+      ctx.moveTo(24, y + 19);
+      ctx.lineTo(w - 24, y + 19);
       ctx.stroke();
     });
 
-    // Bottom status alert strip
     let alertText = `${scenario.nameZh} · READY`;
     let alertColor = '#4ade80';
     if (state?.phase === 'lost') {
@@ -1698,7 +1728,7 @@ export class CockpitTextureBank {
     }
 
     ctx.fillStyle = alertColor;
-    ctx.font = '800 20px "Consolas", "Segoe UI", sans-serif';
+    ctx.font = '800 22px "Consolas", "Segoe UI", sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(alertText, w / 2, 236);
 
@@ -1706,104 +1736,101 @@ export class CockpitTextureBank {
   }
 
   /**
-   * Generates a crisp Airbus/Boeing MCP Autopilot glareshield panel texture.
+   * Generates a crisp 1:1 square-texel Airbus/Boeing MCP Autopilot glareshield panel texture
+   * matching exact `mcpFace` 2.96 x 0.15 (19.73:1) aspect ratio — ZERO flat pancaked digits!
    */
   public createMcpPanelTexture(): THREE.CanvasTexture {
-    const w = 1024;
+    const w = 2210;
     const h = 112;
-    // 2x HiDPI Retina MCP glareshield display (2048x224)
-    const [canvas, ctx] = makeCanvas(w * 2, h * 2);
-    ctx.setTransform(2, 0, 0, 2, 0, 0);
+    const scale = 1.25;
+    const [canvas, ctx] = makeCanvas(Math.round(w * scale), Math.round(h * scale));
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
 
     ctx.fillStyle = '#141b26';
     ctx.fillRect(0, 0, w, h);
 
-    // Subtle hairline recessed bezel
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.3)';
     ctx.lineWidth = 3;
     ctx.strokeRect(4, 4, w - 8, h - 8);
 
-    // 4 Autopilot digital LED readout windows (SPD / HDG / ALT / V/S) with clean spacing from center FCU badges
+    // 4 Autopilot digital LED readout windows aligned directly above the 4 machined 3D aluminum rotary knobs!
     const windows: Array<{ x: number; label: string; val: string }> = [
-      { x: 112, label: 'IAS / MACH', val: '142' },
-      { x: 288, label: 'HDG / TRK', val: '240°' },
-      { x: 736, label: 'ALTITUDE', val: '6000' },
-      { x: 912, label: 'V / S', val: '-0700' },
+      { x: 194, label: 'IAS / MACH', val: '142' },
+      { x: 597, label: 'HDG / TRK', val: '240°' },
+      { x: 1613, label: 'ALTITUDE', val: '6000' },
+      { x: 2016, label: 'V / S', val: '-0700' },
     ];
 
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
     for (const win of windows) {
-      ctx.fillStyle = '#070b12';
-      drawRoundedRect(ctx, win.x - 62, 36, 124, 48, 6);
+      ctx.fillStyle = '#b4c2d4';
+      ctx.font = '800 22px "Consolas", monospace';
+      ctx.fillText(win.label, win.x, 22);
+
+      ctx.fillStyle = '#05080f';
+      drawRoundedRect(ctx, win.x - 108, 38, 216, 62, 7);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(100, 116, 139, 0.45)';
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.34)';
       ctx.lineWidth = 2;
       ctx.stroke();
 
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '700 16px "Consolas", monospace';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(win.label, win.x, 21);
-
       ctx.fillStyle = '#fbbf24';
-      ctx.font = '800 30px "Consolas", monospace';
-      ctx.fillText(win.val, win.x, 62);
+      ctx.font = '800 44px "Consolas", monospace';
+      ctx.fillText(win.val, win.x, 70);
     }
 
-    // Center AP mode illuminated buttons (AP1 / AP2 / LOC / APPR) cleanly centered between x=402..622
     const modes = ['A/P 1', 'A/P 2', 'LOC', 'APPR'];
+    const centerStart = w / 2 - 210;
     modes.forEach((m, idx) => {
-      const bx = 428 + idx * 56 - 24;
+      const bx = centerStart + idx * 116;
       const by = 40;
       ctx.fillStyle = '#0d1a16';
-      drawRoundedRect(ctx, bx, by, 48, 42, 5);
+      drawRoundedRect(ctx, bx, by, 96, 56, 7);
       ctx.fill();
       ctx.strokeStyle = '#22c55e';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 2.5;
       ctx.stroke();
 
       ctx.fillStyle = '#4ade80';
-      ctx.fillRect(bx + 10, by + 7, 28, 5);
-      ctx.fillStyle = '#e2e8f0';
-      ctx.font = '800 13px "Consolas", monospace';
-      ctx.textAlign = 'center';
-      ctx.fillText(m, bx + 24, by + 28);
+      ctx.fillRect(bx + 18, by + 8, 60, 7);
+      ctx.fillStyle = '#f1f5f9';
+      ctx.font = '800 24px "Consolas", monospace';
+      ctx.fillText(m, bx + 48, by + 37);
     });
 
-    ctx.fillStyle = '#64748b';
-    ctx.font = '700 15px "Consolas", monospace';
-    ctx.textAlign = 'center';
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '800 20px "Consolas", monospace';
     ctx.fillText('FLIGHT CONTROL UNIT · ILS CAT III', w / 2, 20);
 
     return this.registerTexture(new THREE.CanvasTexture(canvas), true);
   }
 
   /**
-   * Generates backlit outer dashboard standby instruments (left ISIS/Clock, right Landing/Pressurization).
+   * Generates backlit outer dashboard standby instruments at EXACT 1.421:1 square texels
+   * matching 0.54 x 0.38 side MIP planes -> PERFECT circular Chrono clock dial & 1:1 upright letters!
    */
   public createSideInstrumentTexture(side: 'pilot' | 'copilot'): THREE.CanvasTexture {
-    const w = 256;
+    const w = 364;
     const h = 256;
-    // 2x HiDPI Retina Standby Instruments (512x512 CHRONO/QNH & HYD/ELEC)
     const [canvas, ctx] = makeCanvas(w * 2, h * 2);
     ctx.setTransform(2, 0, 0, 2, 0, 0);
 
     ctx.fillStyle = '#101722';
     ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = side === 'pilot' ? 'rgba(56, 189, 248, 0.35)' : 'rgba(249, 115, 22, 0.35)';
+    ctx.strokeStyle = side === 'pilot' ? 'rgba(56, 189, 248, 0.42)' : 'rgba(249, 115, 22, 0.42)';
     ctx.lineWidth = 4;
     ctx.strokeRect(5, 5, w - 10, h - 10);
 
     if (side === 'pilot') {
-      // Standby Clock & Baro Pressure
       ctx.fillStyle = '#7dd3fc';
-      ctx.font = '800 20px "Consolas", monospace';
+      ctx.font = '800 24px "Consolas", monospace';
       ctx.textAlign = 'center';
-      ctx.fillText('CHRONO · QNH', w / 2, 30);
+      ctx.textBaseline = 'middle';
+      ctx.fillText('CHRONO · QNH', w / 2, 26);
 
-      // Circular aviation chrono dial
       ctx.beginPath();
-      ctx.arc(w / 2, 118, 62, 0, Math.PI * 2);
+      ctx.arc(w / 2, 116, 66, 0, Math.PI * 2);
       ctx.fillStyle = '#070c14';
       ctx.fill();
       ctx.strokeStyle = '#64748b';
@@ -1812,28 +1839,32 @@ export class CockpitTextureBank {
 
       for (let i = 0; i < 12; i++) {
         const a = (i / 12) * Math.PI * 2;
-        ctx.strokeStyle = i % 3 === 0 ? '#e2e8f0' : '#475569';
-        ctx.lineWidth = i % 3 === 0 ? 3 : 2;
+        ctx.strokeStyle = i % 3 === 0 ? '#f1f5f9' : '#475569';
+        ctx.lineWidth = i % 3 === 0 ? 3.5 : 2;
         ctx.beginPath();
-        ctx.moveTo(w / 2 + Math.cos(a) * 48, 118 + Math.sin(a) * 48);
-        ctx.lineTo(w / 2 + Math.cos(a) * 58, 118 + Math.sin(a) * 58);
+        ctx.moveTo(w / 2 + Math.cos(a) * 51, 116 + Math.sin(a) * 51);
+        ctx.lineTo(w / 2 + Math.cos(a) * 62, 116 + Math.sin(a) * 62);
         ctx.stroke();
       }
       ctx.fillStyle = '#38bdf8';
-      ctx.font = '800 26px "Consolas", monospace';
-      ctx.fillText('18:42', w / 2, 125);
+      ctx.font = '800 30px "Consolas", monospace';
+      ctx.fillText('18:42', w / 2, 118);
 
       ctx.fillStyle = '#070c14';
-      ctx.fillRect(24, 198, w - 48, 40);
+      drawRoundedRect(ctx, 48, 196, w - 96, 42, 6);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(74, 222, 128, 0.35)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
       ctx.fillStyle = '#4ade80';
-      ctx.font = '800 24px "Consolas", monospace';
-      ctx.fillText('QNH 1013', w / 2, 225);
+      ctx.font = '800 28px "Consolas", monospace';
+      ctx.fillText('QNH 1013', w / 2, 218);
     } else {
-      // Right Cabin Pressurization & HYD / ELEC annunciator matrix
       ctx.fillStyle = '#fdba74';
-      ctx.font = '800 20px "Consolas", monospace';
+      ctx.font = '800 24px "Consolas", monospace';
       ctx.textAlign = 'center';
-      ctx.fillText('SYS · HYD / CABIN', w / 2, 30);
+      ctx.textBaseline = 'middle';
+      ctx.fillText('SYS · HYD / CABIN', w / 2, 28);
 
       const items: Array<[string, string, string]> = [
         ['HYD G+B', '3000 PSI', '#4ade80'],
@@ -1842,17 +1873,17 @@ export class CockpitTextureBank {
         ['CAB ALT', '1200 FT', '#fbbf24'],
       ];
       items.forEach(([k, v, c], idx) => {
-        const y = 66 + idx * 45;
+        const y = 70 + idx * 45;
         ctx.fillStyle = '#070c14';
-        ctx.fillRect(18, y - 16, w - 36, 36);
-        ctx.fillStyle = '#94a3b8';
-        ctx.font = '700 17px "Consolas", monospace';
+        ctx.fillRect(20, y - 18, w - 40, 36);
+        ctx.fillStyle = '#b4c2d4';
+        ctx.font = '800 21px "Consolas", monospace';
         ctx.textAlign = 'left';
-        ctx.fillText(k, 28, y + 6);
+        ctx.fillText(k, 32, y + 1);
         ctx.fillStyle = c;
-        ctx.font = '800 18px "Consolas", monospace';
+        ctx.font = '800 22px "Consolas", monospace';
         ctx.textAlign = 'right';
-        ctx.fillText(v, w - 28, y + 6);
+        ctx.fillText(v, w - 32, y + 1);
       });
     }
 
@@ -1910,27 +1941,34 @@ export class CockpitTextureBank {
     const w = 128;
     const h = 256;
     const [canvas, ctx] = makeCanvas(w, h);
-    ctx.fillStyle = '#000000';
-    ctx.fillRect(0, 0, w, h);
+    const img = ctx.createImageData(w, h);
+    const data = img.data;
 
-    // Feathered rounded-rectangle alpha mask so runway apron blends seamlessly into satellite aerial ground
-    const gradX = ctx.createLinearGradient(0, 0, w, 0);
-    gradX.addColorStop(0, 'rgba(255,255,255,0)');
-    gradX.addColorStop(0.22, 'rgba(255,255,255,0.92)');
-    gradX.addColorStop(0.5, 'rgba(255,255,255,1)');
-    gradX.addColorStop(0.78, 'rgba(255,255,255,0.92)');
-    gradX.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = gradX;
-    ctx.fillRect(0, 0, w, h);
+    // Three.js alphaMap reads the GREEN RGB channel (.g), NOT canvas alpha (.a)!
+    // Write opaque grayscale RGB with generous cubic smoothstep feathering on ALL 4 edges
+    // so airfield perimeter, apron & taxiway dissolve organically into satellite ground with ZERO hard straight cut!
+    const smooth = (edge0: number, edge1: number, x: number): number => {
+      const t = Math.min(1, Math.max(0, (x - edge0) / (edge1 - edge0)));
+      return t * t * (3 - 2 * t);
+    };
 
-    ctx.globalCompositeOperation = 'destination-in';
-    const gradY = ctx.createLinearGradient(0, 0, 0, h);
-    gradY.addColorStop(0, 'rgba(255,255,255,0)');
-    gradY.addColorStop(0.14, 'rgba(255,255,255,1)');
-    gradY.addColorStop(0.86, 'rgba(255,255,255,1)');
-    gradY.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = gradY;
-    ctx.fillRect(0, 0, w, h);
+    for (let y = 0; y < h; y++) {
+      const ny = y / (h - 1); // 0 = far (-Z), 1 = near (+Z)
+      const fyFar = smooth(0.0, 0.24, ny);
+      const fyNear = smooth(0.0, 0.28, 1.0 - ny);
+      const fy = fyFar * fyNear;
+      for (let x = 0; x < w; x++) {
+        const nx = x / (w - 1);
+        const fx = smooth(0.0, 0.26, nx) * smooth(0.0, 0.26, 1.0 - nx);
+        const v = Math.round(fx * fy * 255);
+        const idx = (y * w + x) * 4;
+        data[idx] = v;
+        data[idx + 1] = v;
+        data[idx + 2] = v;
+        data[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
 
     return this.registerTexture(new THREE.CanvasTexture(canvas), false);
   }

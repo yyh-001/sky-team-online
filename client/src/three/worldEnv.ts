@@ -344,7 +344,7 @@ export class WorldEnvironment {
       })
     );
 
-    const skyGeo = this.trackGeo(new THREE.SphereGeometry(210, 32, 24));
+    const skyGeo = this.trackGeo(new THREE.SphereGeometry(300, 32, 24));
     const skyMesh = new THREE.Mesh(skyGeo, this.skyMaterial);
     // Render AFTER opaque cockpit meshes (renderOrder 0) so GPU Early-Z rejects ~70% of hidden sky pixels!
     skyMesh.renderOrder = 2;
@@ -384,15 +384,14 @@ export class WorldEnvironment {
           varying vec2 vUv;
           varying vec3 vWorldPos;
           void main() {
-            // Subtle organic rotation breaks any axis-aligned tiling look; smooth forward scroll matches airspeed
-            vec2 centered = vUv - 0.5;
-            mat2 rot = mat2(0.976, -0.218, 0.218, 0.976);
-            vec2 organicUv = rot * (centered * 4.4) + vec2(0.5, 0.5 - uUvScroll);
-            vec3 tex = texture2D(uTerrainMap, organicUv).rgb * uTintColor;
+            // World-scale low-repeat aerial photography (~192 world units per tile -> ZERO tiny checkerboard!)
+            // +uUvScroll on (-vWorldPos.z): as uUvScroll increases, ground rushes FROM ahead (-Z) TO behind (+Z) = FORWARD FLIGHT!
+            vec2 groundUv = vec2(vWorldPos.x * 0.0052 + 0.5, (-vWorldPos.z) * 0.0052 + uUvScroll);
+            vec3 tex = texture2D(uTerrainMap, groundUv).rgb * uTintColor;
 
             // Smooth radial aerial perspective dissolving seamlessly into sky horizon fog (ZERO hard horizon edge!)
             float dist = length(vWorldPos.xz);
-            float fogT = smoothstep(36.0, 168.0, dist);
+            float fogT = smoothstep(32.0, 152.0, dist);
             vec3 col = mix(tex, uFogColor, fogT);
             gl_FragColor = vec4(col, 1.0);
             #include <tonemapping_fragment>
@@ -697,10 +696,26 @@ export class WorldEnvironment {
   }
 
   private buildCityLights(): void {
-    // 1. Instanced 3D Distant City Skyline Silhouette (ONLY 1 draw call for 76 metropolitan towers!)
-    const towerCount = 76;
+    // 1. Distant Realistic Metropolitan Skyline (FAR back toward horizon z = -152..-240, slender proportions,
+    //    AND dedicated dark matte concrete roof material so ZERO office windows EVER appear on flat building roofs!)
+    const towerCount = 84;
     const towerGeo = this.trackGeo(new THREE.BoxGeometry(1, 1, 1));
-    const skylineInst = new THREE.InstancedMesh(towerGeo, this.skylineMat, towerCount);
+    const darkRoofMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#141922',
+        roughness: 0.92,
+        metalness: 0.12,
+      })
+    );
+    const towerMaterials = [
+      this.skylineMat, // +X
+      this.skylineMat, // -X
+      darkRoofMat, // +Y (roof — NO windows!)
+      darkRoofMat, // -Y
+      this.skylineMat, // +Z
+      this.skylineMat, // -Z
+    ];
+    const skylineInst = new THREE.InstancedMesh(towerGeo, towerMaterials, towerCount);
 
     let seed = 9001;
     const rand = () => {
@@ -711,23 +726,24 @@ export class WorldEnvironment {
     const dummy = new THREE.Object3D();
     for (let i = 0; i < towerCount; i++) {
       const side = i % 2 === 0 ? -1 : 1;
-      // Cluster downtown towers cleanly on left & right flanks of the airport corridor
-      const clusterX = side * (22 + rand() * 74);
-      const clusterZ = -74 - rand() * 82;
-      const w = 2.4 + rand() * 4.8;
-      const d = 2.4 + rand() * 4.8;
-      const h = 3.5 + Math.pow(rand(), 1.7) * 14.5;
+      // Push downtown skyline FAR onto distant left/right flanks — NEVER blocking the runway centerline, well inside r=300 sky dome!
+      const clusterX = side * (46 + rand() * 82);
+      const clusterZ = -138 - rand() * 64;
+      // Slender realistic skyscraper footprints (no giant Godzilla cubes!)
+      const w = 1.6 + rand() * 2.6;
+      const d = 1.6 + rand() * 2.6;
+      const h = 4.2 + Math.pow(rand(), 1.6) * 16.0;
       dummy.position.set(clusterX, -14.5 + h * 0.5, clusterZ);
       dummy.scale.set(w, h, d);
-      dummy.rotation.y = (rand() - 0.5) * 0.4;
+      dummy.rotation.y = (rand() - 0.5) * 0.3;
       dummy.updateMatrix();
       skylineInst.setMatrixAt(i, dummy.matrix);
     }
     skylineInst.instanceMatrix.needsUpdate = true;
     this.cityLightsGroup.add(skylineInst);
 
-    // 2. Warm Clustered Downtown & Highway Glow Pinpoints (1 draw call)
-    const count = 160;
+    // 2. Distant Warm Horizon City Glow Clusters (far back matching distant skyline)
+    const count = 140;
     const positions = new Float32Array(count * 3);
     const colors = new Float32Array(count * 3);
     const warmA = new THREE.Color('#fde68a');
@@ -737,11 +753,11 @@ export class WorldEnvironment {
     for (let i = 0; i < count; i++) {
       const side = rand() > 0.5 ? 1 : -1;
       const cluster = Math.floor(rand() * 5);
-      const baseX = side * (24 + cluster * 15);
-      const baseZ = -66 - (cluster % 3) * 28;
-      positions[i * 3] = baseX + (rand() - 0.5) * 22;
-      positions[i * 3 + 1] = -13.4 + rand() * 5.2;
-      positions[i * 3 + 2] = baseZ + (rand() - 0.5) * 24;
+      const baseX = side * (42 + cluster * 18);
+      const baseZ = -135 - (cluster % 3) * 32;
+      positions[i * 3] = baseX + (rand() - 0.5) * 26;
+      positions[i * 3 + 1] = -13.6 + rand() * 3.2;
+      positions[i * 3 + 2] = baseZ + (rand() - 0.5) * 28;
 
       const c = rand() > 0.78 ? cool : rand() > 0.4 ? warmA : warmB;
       colors[i * 3] = c.r;
@@ -754,11 +770,11 @@ export class WorldEnvironment {
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     const mat = this.trackMat(
       new THREE.PointsMaterial({
-        size: 1.25,
+        size: 0.95,
         vertexColors: true,
         map: this.textures.glowSpriteMap,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.72,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       })
@@ -767,51 +783,71 @@ export class WorldEnvironment {
   }
 
   private buildRunway(): void {
-    // Wide softly-feathered airport tarmac apron integrating seamlessly into the photographic satellite ground (ZERO hard rectangle edge!)
-    const apronGeo = this.trackGeo(new THREE.PlaneGeometry(38, 108));
-    const apronMat = this.trackMat(
+    // Coherent True-Scale Airport Airfield Perimeter Footprint (66 wide x 178 long, covering z = +57..-121!)
+    // Completely encloses runway, taxiway, terminal ramp, hangars AND approach light corridor so NO city river/road cuts underneath!
+    const fieldGeo = this.trackGeo(new THREE.PlaneGeometry(66, 178));
+    const fieldMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#1b222e',
+        color: '#171f27',
         map: this.textures.airportConcreteMap,
-        bumpMap: this.textures.runwayBump,
-        bumpScale: 0.03,
         alphaMap: this.textures.apronAlphaMap,
         transparent: true,
-        opacity: 0.82,
+        opacity: 0.96,
         depthWrite: false,
-        roughness: 0.66,
+        roughness: 0.86,
+        metalness: 0.06,
+      })
+    );
+    const fieldPad = new THREE.Mesh(fieldGeo, fieldMat);
+    fieldPad.rotation.x = -Math.PI / 2;
+    fieldPad.position.set(3.0, -0.08, -32);
+    this.runwayGroup.add(fieldPad);
+
+    // Inner Paved Airport Concrete Apron & Ramp surrounding Runway & Terminal
+    const apronGeo = this.trackGeo(new THREE.PlaneGeometry(34, 126));
+    const apronMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#242c38',
+        map: this.textures.airportConcreteMap,
+        bumpMap: this.textures.runwayBump,
+        bumpScale: 0.025,
+        alphaMap: this.textures.apronAlphaMap,
+        transparent: true,
+        opacity: 0.92,
+        depthWrite: false,
+        roughness: 0.68,
         metalness: 0.14,
       })
     );
     const apron = new THREE.Mesh(apronGeo, apronMat);
     apron.rotation.x = -Math.PI / 2;
-    apron.position.set(2.5, -0.05, -24);
+    apron.position.set(4.0, -0.05, -42);
     this.runwayGroup.add(apron);
 
-    // Main runway asphalt strip with markings + real tarmac bump relief
-    const rwyGeo = this.trackGeo(new THREE.PlaneGeometry(6.2, 66));
+    // Authentic Long Airliner International Runway (6.8 wide x 106 long = 15.6:1 true proportion!)
+    const rwyGeo = this.trackGeo(new THREE.PlaneGeometry(6.8, 106));
     const rwyMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         map: this.textures.runwayMap,
         bumpMap: this.textures.runwayBump,
-        bumpScale: 0.06,
+        bumpScale: 0.055,
         roughness: 0.78,
         metalness: 0.08,
       })
     );
     const rwy = new THREE.Mesh(rwyGeo, rwyMat);
     rwy.rotation.x = -Math.PI / 2;
-    rwy.position.set(0, 0, -24);
+    rwy.position.set(0, 0, -44);
     this.runwayGroup.add(rwy);
 
-    const makeLightSprite = (color: string, scale: number, hdrBoost = 2.2): THREE.Sprite => {
+    const makeLightSprite = (color: string, scale: number, hdrBoost = 2.1): THREE.Sprite => {
       const c = new THREE.Color(color).multiplyScalar(hdrBoost);
       const mat = this.trackMat(
         new THREE.SpriteMaterial({
           map: this.textures.glowSpriteMap,
           color: c,
           transparent: true,
-          opacity: 0.96,
+          opacity: 0.95,
           depthWrite: false,
           blending: THREE.AdditiveBlending,
           toneMapped: false,
@@ -822,58 +858,57 @@ export class WorldEnvironment {
       return sp;
     };
 
-    // Runway Edge Lights (14 pairs)
-    for (let i = 0; i < 14; i++) {
-      const z = 8 - i * 4.8;
-      const color = i >= 11 ? '#fbbf24' : '#fff7ed';
-      const left = makeLightSprite(color, 1.05);
-      left.position.set(-3.35, 0.25, z);
-      const right = makeLightSprite(color, 1.05);
-      right.position.set(3.35, 0.25, z);
+    // Runway Edge Lights (20 pairs spanning the full 106-unit long runway!)
+    for (let i = 0; i < 20; i++) {
+      const z = 8 - i * 5.4;
+      const color = i >= 16 ? '#fbbf24' : '#fff7ed';
+      const left = makeLightSprite(color, 0.88);
+      left.position.set(-3.6, 0.22, z);
+      const right = makeLightSprite(color, 0.88);
+      right.position.set(3.6, 0.22, z);
       this.runwayGroup.add(left, right);
     }
 
     // Green Threshold Lights across near edge (z = +9.0)
     for (let i = -3; i <= 3; i++) {
-      const sp = makeLightSprite('#22c55e', 1.15);
-      sp.position.set(i * 0.95, 0.28, 9.0);
+      const sp = makeLightSprite('#22c55e', 0.98);
+      sp.position.set(i * 1.0, 0.24, 9.0);
       this.runwayGroup.add(sp);
     }
 
-    // Centerline lights
-    for (let i = 0; i < 12; i++) {
-      const sp = makeLightSprite('#e0f2fe', 0.72);
-      sp.position.set(0, 0.18, 6 - i * 5.2);
+    // Centerline lights along full 106-unit length
+    for (let i = 0; i < 16; i++) {
+      const sp = makeLightSprite('#e0f2fe', 0.62);
+      sp.position.set(0, 0.16, 6 - i * 6.4);
       this.runwayGroup.add(sp);
     }
 
-    // Approach Lead-in Rabbit Strobes ahead of threshold (z = +13 .. +33)
+    // Approach Lead-in Rabbit Strobes ahead of threshold (i=0 at z=+33 -> i=5 at z=+13 -> chases INTO threshold -Z!)
     for (let i = 0; i < 6; i++) {
       const z = 33 - i * 4.0;
-      const strobe = makeLightSprite('#ffffff', 1.5);
-      strobe.position.set(0, 0.35, z);
+      const strobe = makeLightSprite('#ffffff', 1.25);
+      strobe.position.set(0, 0.3, z);
       this.rabbitSprites.push(strobe);
       this.runwayGroup.add(strobe);
 
-      // Side approach crossbar lights near threshold
       if (i === 4 || i === 5) {
-        const lBar = makeLightSprite('#ef4444', 1.15);
-        lBar.position.set(-2.3, 0.35, z);
-        const rBar = makeLightSprite('#ef4444', 1.15);
-        rBar.position.set(2.3, 0.35, z);
+        const lBar = makeLightSprite('#ef4444', 0.95);
+        lBar.position.set(-2.3, 0.3, z);
+        const rBar = makeLightSprite('#ef4444', 0.95);
+        rBar.position.set(2.3, 0.3, z);
         this.runwayGroup.add(lBar, rBar);
       }
     }
 
     // 4-Bulb PAPI Glide Slope Lights on left side of touchdown zone
     for (let i = 0; i < 4; i++) {
-      const papi = makeLightSprite(i < 2 ? '#ffffff' : '#ef4444', 1.35);
-      papi.position.set(-5.0 - i * 0.85, 0.45, 2.5);
+      const papi = makeLightSprite(i < 2 ? '#ffffff' : '#ef4444', 1.15);
+      papi.position.set(-5.2 - i * 0.85, 0.4, 1.5);
       this.papiSprites.push(papi);
       this.runwayGroup.add(papi);
     }
 
-    // 3D Airport Complex (ATC Control Tower, Terminal Concourses, Hangars, Blue Taxiways & ALSF-2 Gantries)
+    // 3D True-Scale Airport Complex (Slender ATC Tower, Low-Profile Terminal + Jetbridges, True-Scale Hangars & Taxiways)
     this.buildAirportComplex(makeLightSprite);
 
     this.runwayGroup.position.set(0, this.currentRunwayY, this.currentRunwayZ);
@@ -884,18 +919,17 @@ export class WorldEnvironment {
   ): void {
     const concreteMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#8a96a6',
+        color: '#6b7788',
         map: this.textures.airportConcreteMap,
-        roughness: 0.78,
-        metalness: 0.18,
+        roughness: 0.76,
+        metalness: 0.16,
       })
     );
     const roofMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#6b7888',
-        map: this.textures.airportConcreteMap,
-        roughness: 0.56,
-        metalness: 0.46,
+        color: '#252f3d',
+        roughness: 0.62,
+        metalness: 0.36,
       })
     );
     const warmWindowMat = this.trackMat(
@@ -904,9 +938,9 @@ export class WorldEnvironment {
         map: this.textures.skylineFacadeMap,
         emissive: '#fbbf24',
         emissiveMap: this.textures.skylineFacadeMap,
-        emissiveIntensity: 0.58,
-        roughness: 0.16,
-        metalness: 0.78,
+        emissiveIntensity: 0.56,
+        roughness: 0.18,
+        metalness: 0.72,
       })
     );
     const cabGlassMat = this.trackMat(
@@ -922,140 +956,122 @@ export class WorldEnvironment {
         opacity: 0.62,
       })
     );
-    const cabInteriorGlowMat = this.trackMat(
-      new THREE.MeshBasicMaterial({
-        color: '#fbbf24',
-      })
-    );
-    const hangarInteriorMat = this.trackMat(
-      new THREE.MeshBasicMaterial({
-        color: '#f59e0b',
-      })
-    );
+    const cabInteriorGlowMat = this.trackMat(new THREE.MeshBasicMaterial({ color: '#fbbf24' }));
+    const hangarInteriorMat = this.trackMat(new THREE.MeshBasicMaterial({ color: '#f59e0b' }));
     const floodPoolMat = this.trackMat(
       new THREE.MeshBasicMaterial({
         map: this.textures.glowSpriteMap,
         color: '#fcd34d',
         transparent: true,
-        opacity: 0.34,
+        opacity: 0.3,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
     const taxiwayMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#1b222e',
+        color: '#1d2532',
         map: this.textures.airportConcreteMap,
         alphaMap: this.textures.apronAlphaMap,
         transparent: true,
-        opacity: 0.88,
+        opacity: 0.9,
         depthWrite: false,
-        roughness: 0.54,
-        metalness: 0.18,
+        roughness: 0.58,
+        metalness: 0.16,
       })
     );
 
-    // 1. Parallel Taxiway & High-Speed Angled Turnoff Fillets flanking right side of runway
-    const taxiStrip = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(3.8, 66)), taxiwayMat);
+    // 1. Parallel Taxiway & 4 High-Speed Angled Turnoff Fillets linking Runway cleanly to Terminal Apron
+    const taxiStrip = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(3.4, 102)), taxiwayMat);
     taxiStrip.rotation.x = -Math.PI / 2;
-    taxiStrip.position.set(7.4, -0.02, -23);
+    taxiStrip.position.set(8.2, -0.02, -43);
     this.runwayGroup.add(taxiStrip);
 
-    const turnoffGeo = this.trackGeo(new THREE.PlaneGeometry(2.4, 7.2));
-    for (const tz of [-6, -24, -42]) {
+    const turnoffGeo = this.trackGeo(new THREE.PlaneGeometry(2.2, 8.2));
+    for (const tz of [-6, -32, -58, -84]) {
       const turnoff = new THREE.Mesh(turnoffGeo, taxiwayMat);
       turnoff.rotation.x = -Math.PI / 2;
       turnoff.rotation.z = -0.62;
-      turnoff.position.set(4.1, -0.015, tz);
+      turnoff.position.set(4.3, -0.015, tz);
       this.runwayGroup.add(turnoff);
     }
 
-    // Instanced Blue Taxiway Edge Lights (1 draw call for 20 lights!)
-    const taxiLightGeo = this.trackGeo(new THREE.SphereGeometry(0.14, 6, 6));
+    // Instanced Blue Taxiway Edge Lights
+    const taxiLightGeo = this.trackGeo(new THREE.SphereGeometry(0.12, 6, 6));
     const taxiLightMat = this.trackMat(new THREE.MeshBasicMaterial({ color: '#38bdf8' }));
-    const taxiLights = new THREE.InstancedMesh(taxiLightGeo, taxiLightMat, 20);
+    const taxiLights = new THREE.InstancedMesh(taxiLightGeo, taxiLightMat, 28);
     const dummy = new THREE.Object3D();
-    for (let i = 0; i < 10; i++) {
-      const tz = 4 - i * 5.8;
-      dummy.position.set(5.65, 0.14, tz);
+    for (let i = 0; i < 14; i++) {
+      const tz = 4 - i * 7.2;
+      dummy.position.set(6.55, 0.12, tz);
       dummy.updateMatrix();
       taxiLights.setMatrixAt(i * 2, dummy.matrix);
-      dummy.position.set(9.15, 0.14, tz);
+      dummy.position.set(9.85, 0.12, tz);
       dummy.updateMatrix();
       taxiLights.setMatrixAt(i * 2 + 1, dummy.matrix);
     }
     taxiLights.instanceMatrix.needsUpdate = true;
     this.runwayGroup.add(taxiLights);
 
-    // 2. AAA Multi-Tier Air Traffic Control (ATC) Tower on right apron (x = +12.6, z = -16)
+    // 2. Slender True-Scale Multi-Tier ATC Tower (height ~7.6, clean proportions against 6.8-wide runway!)
     const tower = new THREE.Group();
-    tower.position.set(12.6, 0, -16);
-    const plinth = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(1.75, 2.05, 1.4, 8)), concreteMat);
-    plinth.position.y = 0.7;
-    const shaft = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.95, 1.48, 6.8, 8)), concreteMat);
-    shaft.position.y = 4.6;
-    const collar = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(2.15, 1.22, 0.85, 8)), roofMat);
-    collar.position.y = 8.15;
-    const catwalk = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(2.52, 2.48, 0.14, 8)), roofMat);
-    catwalk.position.y = 8.58;
+    tower.position.set(13.2, 0, -24);
+    const plinth = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(1.1, 1.32, 0.9, 8)), concreteMat);
+    plinth.position.y = 0.45;
+    const shaft = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.62, 0.96, 4.6, 8)), concreteMat);
+    shaft.position.y = 3.1;
+    const collar = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(1.38, 0.78, 0.55, 8)), roofMat);
+    collar.position.y = 5.45;
+    const catwalk = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(1.62, 1.58, 0.1, 8)), roofMat);
+    catwalk.position.y = 5.75;
 
-    // Warm amber ATC controller console desk glow visible INSIDE the canted translucent glass cab!
     const innerConsoleCore = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(1.32, 1.48, 0.82, 8)),
+      this.trackGeo(new THREE.CylinderGeometry(0.86, 0.96, 0.56, 8)),
       cabInteriorGlowMat
     );
-    innerConsoleCore.position.y = 9.02;
-    const cab = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(2.38, 1.92, 1.45, 8)), cabGlassMat);
-    cab.position.y = 9.3;
+    innerConsoleCore.position.y = 6.08;
+    const cab = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(1.52, 1.24, 0.96, 8)), cabGlassMat);
+    cab.position.y = 6.26;
 
-    // Dark metallic cab glass mullions around circumference
-    const mullionGeo = this.trackGeo(new THREE.BoxGeometry(0.08, 1.48, 0.08));
+    const mullionGeo = this.trackGeo(new THREE.BoxGeometry(0.06, 0.98, 0.06));
     for (let m = 0; m < 8; m++) {
       const ang = (m / 8) * Math.PI * 2;
       const mul = new THREE.Mesh(mullionGeo, roofMat);
-      mul.position.set(Math.cos(ang) * 2.12, 9.3, Math.sin(ang) * 2.12);
+      mul.position.set(Math.cos(ang) * 1.36, 6.26, Math.sin(ang) * 1.36);
       mul.rotation.y = -ang;
       mul.rotation.z = -0.26;
       tower.add(mul);
     }
 
-    const capRoof = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(2.72, 2.42, 0.36, 8)), roofMat);
-    capRoof.position.y = 10.16;
+    const capRoof = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(1.74, 1.56, 0.24, 8)), roofMat);
+    capRoof.position.y = 6.84;
     const equipmentPenthouse = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(1.15, 1.25, 0.55, 8)),
+      this.trackGeo(new THREE.CylinderGeometry(0.75, 0.82, 0.36, 8)),
       concreteMat
     );
-    equipmentPenthouse.position.y = 10.6;
+    equipmentPenthouse.position.y = 7.12;
 
-    // Slowly spinning 3D ASR Rooftop Airport Surveillance Radar Scanner!
     const radarPivot = new THREE.Group();
-    radarPivot.position.set(0, 11.15, 0);
+    radarPivot.position.set(0, 7.52, 0);
     const radarPedestal = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(0.16, 0.22, 0.55, 8)),
+      this.trackGeo(new THREE.CylinderGeometry(0.11, 0.15, 0.36, 8)),
       roofMat
     );
-    radarPedestal.position.y = -0.15;
-    const radarDish = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(2.2, 0.42, 0.14)),
-      concreteMat
-    );
-    radarDish.position.set(0, 0.16, 0);
-    const radarBar = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(2.35, 0.08, 0.24)),
-      roofMat
-    );
-    radarBar.position.set(0, 0.38, 0);
+    radarPedestal.position.y = -0.1;
+    const radarDish = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.48, 0.28, 0.1)), concreteMat);
+    radarDish.position.set(0, 0.1, 0);
+    const radarBar = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.58, 0.06, 0.16)), roofMat);
+    radarBar.position.set(0, 0.26, 0);
     radarPivot.add(radarPedestal, radarDish, radarBar);
     this.atcRadarPivot = radarPivot;
 
-    const beacon = makeLightSprite('#4ade80', 1.65, 2.3);
-    beacon.position.y = 12.1;
+    const beacon = makeLightSprite('#4ade80', 1.25, 2.2);
+    beacon.position.y = 8.15;
     this.atcBeaconSprite = beacon;
 
-    // Dual pulsing red rooftop obstruction beacons
-    for (const rx of [-2.1, 2.1]) {
-      const redOb = makeLightSprite('#ef4444', 0.92, 2.2);
-      redOb.position.set(rx, 10.65, 0);
+    for (const rx of [-1.35, 1.35]) {
+      const redOb = makeLightSprite('#ef4444', 0.68, 2.0);
+      redOb.position.set(rx, 7.15, 0);
       this.atcRedBeacons.push(redOb);
       tower.add(redOb);
     }
@@ -1063,56 +1079,63 @@ export class WorldEnvironment {
     tower.add(plinth, shaft, collar, catwalk, innerConsoleCore, cab, capRoof, equipmentPenthouse, radarPivot, beacon);
     this.runwayGroup.add(tower);
 
-    // 3. Airport Terminal Concourse, Glowing Departure Windows & Apron Floodlight Pools (right apron)
-    const termBody = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(8.5, 2.9, 22)), concreteMat);
-    termBody.position.set(19.5, 1.45, -22);
-    const termRoof = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(9.6, 0.45, 23.2)), roofMat);
-    termRoof.position.set(19.5, 3.05, -22);
-    const termGlass = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(8.68, 0.92, 20.6)), warmWindowMat);
-    termGlass.position.set(19.5, 1.7, -22);
-    const termPool = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(14, 24)), floodPoolMat);
+    // 3. Sleek Low-Profile Glass-and-Steel International Terminal + 4 Jetbridge Piers (right ramp)
+    const termBody = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(6.8, 2.2, 34)), concreteMat);
+    termBody.position.set(18.6, 1.1, -46);
+    const termRoof = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(7.8, 0.32, 35.2)), roofMat);
+    termRoof.position.set(18.6, 2.34, -46);
+    const termGlass = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(6.95, 0.85, 32.4)), warmWindowMat);
+    termGlass.position.set(18.6, 1.32, -46);
+    const termPool = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(11, 34)), floodPoolMat);
     termPool.rotation.x = -Math.PI / 2;
-    termPool.position.set(13.5, 0.02, -22);
+    termPool.position.set(13.2, 0.02, -46);
     this.runwayGroup.add(termBody, termRoof, termGlass, termPool);
 
-    // 4. Twin AAA Aircraft Maintenance Hangars with Recessed Lit Open Bays & Apron Floodlights (left apron)
-    const hangarBodyGeo = this.trackGeo(new THREE.BoxGeometry(7.2, 2.6, 8.8));
-    const hangarRoofGeo = this.trackGeo(new THREE.CylinderGeometry(3.6, 3.6, 8.8, 14, 1, false, 0, Math.PI));
-    const hangarFrameGeo = this.trackGeo(new THREE.BoxGeometry(0.28, 2.05, 6.4));
-    const hangarBayGlowGeo = this.trackGeo(new THREE.PlaneGeometry(5.8, 1.55));
-    const hangarLouverGeo = this.trackGeo(new THREE.BoxGeometry(0.18, 0.55, 6.0));
-    const hangarPoolGeo = this.trackGeo(new THREE.PlaneGeometry(9.5, 8.2));
-    for (const hz of [-17, -30]) {
+    const bridgeGeo = this.trackGeo(new THREE.BoxGeometry(3.4, 0.45, 0.65));
+    for (const bz of [-34, -42, -50, -58]) {
+      const bridge = new THREE.Mesh(bridgeGeo, concreteMat);
+      bridge.position.set(13.8, 1.15, bz);
+      this.runwayGroup.add(bridge);
+    }
+
+    // 4. True-Scale Low-Profile Twin Maintenance Hangars (height ~2.95, clean aluminum cladding — NO dark monoliths!)
+    const hangarBodyGeo = this.trackGeo(new THREE.BoxGeometry(5.2, 1.65, 7.2));
+    const hangarRoofGeo = this.trackGeo(new THREE.CylinderGeometry(2.6, 2.6, 7.2, 14, 1, false, 0, Math.PI));
+    const hangarFrameGeo = this.trackGeo(new THREE.BoxGeometry(0.22, 1.35, 5.2));
+    const hangarBayGlowGeo = this.trackGeo(new THREE.PlaneGeometry(4.6, 1.12));
+    const hangarLouverGeo = this.trackGeo(new THREE.BoxGeometry(0.15, 0.38, 4.9));
+    const hangarPoolGeo = this.trackGeo(new THREE.PlaneGeometry(7.6, 6.8));
+    for (const hz of [-22, -36]) {
       const hBody = new THREE.Mesh(hangarBodyGeo, concreteMat);
-      hBody.position.set(-14.2, 1.3, hz);
+      hBody.position.set(-12.6, 0.825, hz);
       const hRoof = new THREE.Mesh(hangarRoofGeo, roofMat);
       hRoof.rotation.x = Math.PI / 2;
       hRoof.rotation.z = Math.PI / 2;
-      hRoof.position.set(-14.2, 2.6, hz);
-      // Recessed door frame + warm golden interior hangar lighting + raised steel top louver
+      hRoof.scale.set(0.55, 1, 1);
+      hRoof.position.set(-12.6, 1.65, hz);
       const hFrame = new THREE.Mesh(hangarFrameGeo, roofMat);
-      hFrame.position.set(-10.55, 1.05, hz);
+      hFrame.position.set(-9.98, 0.72, hz);
       const hDoor = new THREE.Mesh(hangarBayGlowGeo, hangarInteriorMat);
       hDoor.rotation.y = Math.PI / 2;
-      hDoor.position.set(-10.4, 0.85, hz);
+      hDoor.position.set(-9.86, 0.6, hz);
       const hLouver = new THREE.Mesh(hangarLouverGeo, roofMat);
-      hLouver.position.set(-10.35, 1.82, hz);
+      hLouver.position.set(-9.82, 1.24, hz);
       const hPool = new THREE.Mesh(hangarPoolGeo, floodPoolMat);
       hPool.rotation.x = -Math.PI / 2;
-      hPool.position.set(-8.6, 0.02, hz);
-      const hObst = makeLightSprite('#ef4444', 0.85, 2.0);
-      hObst.position.set(-14.2, 6.35, hz);
+      hPool.position.set(-8.0, 0.02, hz);
+      const hObst = makeLightSprite('#ef4444', 0.62, 1.9);
+      hObst.position.set(-12.6, 3.18, hz);
       this.atcRedBeacons.push(hObst);
       this.runwayGroup.add(hBody, hRoof, hFrame, hDoor, hLouver, hPool, hObst);
     }
 
-    // 5. ALSF-2 Approach Light Gantries (Instanced steel T-bars supporting lead-in strobes, 1 draw call!)
-    const gantryGeo = this.trackGeo(new THREE.BoxGeometry(3.6, 0.16, 0.16));
+    // 5. ALSF-2 Approach Light Gantries (Instanced steel T-bars over the clean airfield approach pad)
+    const gantryGeo = this.trackGeo(new THREE.BoxGeometry(3.4, 0.14, 0.14));
     const gantryInst = new THREE.InstancedMesh(gantryGeo, roofMat, 6);
     for (let i = 0; i < 6; i++) {
       const gz = 33 - i * 4.0;
-      dummy.position.set(0, 0.12, gz);
-      dummy.scale.set(i >= 4 ? 1.45 : 0.75, 1, 1);
+      dummy.position.set(0, 0.1, gz);
+      dummy.scale.set(i >= 4 ? 1.45 : 0.72, 1, 1);
       dummy.updateMatrix();
       gantryInst.setMatrixAt(i, dummy.matrix);
     }
@@ -1525,7 +1548,8 @@ export class WorldEnvironment {
     this.skyUniforms.uEmergencyTint.value = this.emergencyTint;
 
     this.groundUniforms.uFogColor.value.lerp(this.targetAtmosphere.fogColor, colorLerp);
-    this.groundUniforms.uUvScroll.value = (this.groundUniforms.uUvScroll.value + safeDt * 0.014 * this.flightSpeed) % 1.0;
+    // +uUvScroll advances at ~6.54 * flightSpeed world units/sec toward +Z (matching cloudSpeed 6.4 -> crisp forward airliner motion!)
+    this.groundUniforms.uUvScroll.value = (this.groundUniforms.uUvScroll.value + safeDt * 0.034 * this.flightSpeed) % 1.0;
 
     if (this.atcBeaconSprite) {
       const flash = 0.4 + 0.6 * Math.pow(0.5 + 0.5 * Math.sin(elapsed * 3.2), 3);
@@ -1590,14 +1614,14 @@ export class WorldEnvironment {
       }
     }
 
-    // 5. Stream Clouds past aircraft (skip hidden clouds in fast mode)
-    const cloudSpeed = 5.5 * this.flightSpeed;
+    // 5. Stream Clouds past aircraft from ahead (-Z) to behind (+Z) = unmistakably FORWARD FLIGHT!
+    const cloudSpeed = 6.4 * this.flightSpeed;
     for (let i = 0; i < this.clouds.length; i++) {
       const c = this.clouds[i];
       if (!c.sprite.visible) continue;
       c.z += cloudSpeed * c.speedMul * safeDt;
-      if (c.z > -4) {
-        c.z = -142;
+      if (c.z > 18) {
+        c.z = -152;
       }
       c.sprite.position.set(c.baseX + this.currentWind * 0.4, c.baseY, c.z);
       this.cloudMaterials[i].color.lerp(this.targetAtmosphere.cloudTint, colorLerp);

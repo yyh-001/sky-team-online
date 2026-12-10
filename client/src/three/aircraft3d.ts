@@ -412,11 +412,11 @@ export class Aircraft3D {
     const fuselage = new THREE.Mesh(fuseGeo, bodyMat);
     this.airframe.add(fuselage);
 
-    // Wing-root aerodynamic belly fairing
-    const fairing = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(1.36, 0.44, 3.0)),
-      bodyMat
-    );
+    // Smooth Sculpted Aerodynamic Wing-Root Belly Fairing Canoe (replaces boxy cube under belly!)
+    const fairingGeo = this.trackGeo(new THREE.CapsuleGeometry(0.44, 2.25, 10, 18));
+    fairingGeo.rotateX(Math.PI / 2);
+    const fairing = new THREE.Mesh(fairingGeo, bodyMat);
+    fairing.scale.set(1.26, 0.56, 1.0);
     fairing.position.set(0, -0.34, 0.05);
     this.airframe.add(fairing);
 
@@ -547,10 +547,10 @@ export class Aircraft3D {
       winglet.rotation.x = -0.22;
       wingGroup.add(winglet);
 
-      // 2 Animated Trailing-Edge Flap Segments per wing (4 total -> mapped to state.flaps[0..3]!)
+      // 2 Animated Trailing-Edge Flap Segments per wing (tucked cleanly flush under wing trailing edge!)
       const flapConfigs = [
-        { x: side * 1.15, z: 1.15, w: 1.55, d: 0.38 }, // inboard flap
-        { x: side * 2.85, z: 1.27, w: 1.5, d: 0.32 }, // outboard flap
+        { x: side * 1.15, z: 1.06, w: 1.55, d: 0.34 }, // inboard flap
+        { x: side * 2.85, z: 1.19, w: 1.48, d: 0.28 }, // outboard flap
       ];
       for (const cfg of flapConfigs) {
         const pivot = new THREE.Group();
@@ -578,7 +578,7 @@ export class Aircraft3D {
       ];
       for (const sc of spoilerConfigs) {
         const spPivot = new THREE.Group();
-        spPivot.position.set(sc.x, 0.095, sc.z);
+        spPivot.position.set(sc.x, 0.074, sc.z);
         spPivot.rotation.y = -side * 0.14;
         const spMesh = new THREE.Mesh(
           this.trackGeo(new THREE.BoxGeometry(sc.w, 0.024, sc.d)),
@@ -634,6 +634,21 @@ export class Aircraft3D {
     const fin = new THREE.Mesh(finGeo, finMat);
     fin.position.set(0, 0.26, 3.6);
     this.airframe.add(fin);
+
+    // Sleek aerodynamic vertical tailfin dorsal spine fillet blending fin cleanly into fuselage crown!
+    const filletShape = new THREE.Shape();
+    filletShape.moveTo(0, 0);
+    filletShape.lineTo(1.25, 0);
+    filletShape.lineTo(1.25, 0.42);
+    filletShape.closePath();
+    const filletGeo = this.trackGeo(
+      new THREE.ExtrudeGeometry(filletShape, { depth: 0.11, bevelEnabled: true, bevelThickness: 0.02, bevelSize: 0.02, bevelSegments: 1 })
+    );
+    filletGeo.translate(-1.25, 0, -0.055);
+    filletGeo.rotateY(-Math.PI / 2);
+    const fillet = new THREE.Mesh(filletGeo, wingMat);
+    fillet.position.set(0, 0.26, 2.96);
+    this.airframe.add(fillet);
 
     // Swept Left & Right Horizontal Tail Stabilizers
     for (const side of [-1, 1] as const) {

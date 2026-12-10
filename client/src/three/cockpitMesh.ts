@@ -459,27 +459,28 @@ export class CockpitMesh {
     glareTop.rotation.x = 0.05;
     this.root.add(glareTop);
 
-    // Flush Integrated MCP Autopilot Front Bezel recessed cleanly inside the glareshield brow (y: 1.145..1.275)
-    const mcpBacking = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.22, 0.14, 0.08)), frameMat);
-    mcpBacking.position.set(0, 1.21, -1.58);
+    // Flush Integrated MCP Autopilot Front Bezel recessed cleanly inside the glareshield brow (y: 1.14..1.30)
+    const mcpBacking = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.08, 0.165, 0.08)), frameMat);
+    mcpBacking.position.set(0, 1.22, -1.58);
     mcpBacking.rotation.x = -0.06;
     this.root.add(mcpBacking);
 
     const mcpTex = this.textures.createMcpPanelTexture();
+    // Exact 2.96 x 0.15 (19.73:1) matching 2210x112 logical MCP canvas -> ZERO vertical font squash!
     const mcpFace = new THREE.Mesh(
-      this.trackGeo(new THREE.PlaneGeometry(3.12, 0.125)),
-      this.trackMat(new THREE.MeshBasicMaterial({ map: mcpTex, color: '#dce6f2' }))
+      this.trackGeo(new THREE.PlaneGeometry(2.96, 0.15)),
+      this.trackMat(new THREE.MeshBasicMaterial({ map: mcpTex, color: '#e6eef8' }))
     );
-    mcpFace.position.set(0, 1.21, -1.536);
+    mcpFace.position.set(0, 1.22, -1.536);
     mcpFace.rotation.x = -0.06;
     this.root.add(mcpFace);
 
     // 4 Sculpted 3D Machined Aluminum MCP Rotary Knobs (SPD, HDG, ALT, V/S) recessed strictly inside MCP lower bezel
-    const knobGeo = this.trackGeo(new THREE.CylinderGeometry(0.022, 0.024, 0.04, 16));
+    const knobGeo = this.trackGeo(new THREE.CylinderGeometry(0.02, 0.022, 0.036, 16));
     for (const kx of [-1.22, -0.68, 0.68, 1.22]) {
       const knob = new THREE.Mesh(knobGeo, alloyMat);
       knob.rotation.x = Math.PI / 2 - 0.06;
-      knob.position.set(kx, 1.175, -1.525);
+      knob.position.set(kx, 1.168, -1.522);
       this.root.add(knob);
     }
 
@@ -791,14 +792,14 @@ export class CockpitMesh {
       this.root.add(group);
     };
 
-    // All 5 Recessed MIP Displays strictly within y ∈ [0.70, 1.08], 100% unobstructed from every camera preset!
-    makeScreen(this.textures.pfdTexture, -1.21, 0.89, -1.7, 1.0, 0.34, 0.04);
-    makeScreen(this.textures.radarTexture, 0, 0.89, -1.72, 1.06, 0.34, 0);
-    makeScreen(this.textures.ecamTexture, 1.21, 0.89, -1.7, 1.0, 0.34, -0.04);
+    // All 5 Recessed MIP Displays strictly within y ∈ [0.675, 1.105] with 1:1 square texels (ZERO oval clock or squashed fonts!)
+    makeScreen(this.textures.pfdTexture, -1.21, 0.89, -1.7, 1.0, 0.38, 0.04);
+    makeScreen(this.textures.radarTexture, 0, 0.89, -1.72, 1.06, 0.38, 0);
+    makeScreen(this.textures.ecamTexture, 1.21, 0.89, -1.7, 1.0, 0.38, -0.04);
 
-    // Outer Flanking Standby Instruments cleanly beveled inside the MIP bay
-    makeScreen(this.textures.createSideInstrumentTexture('pilot'), -2.09, 0.89, -1.61, 0.54, 0.34, 0.15);
-    makeScreen(this.textures.createSideInstrumentTexture('copilot'), 2.09, 0.89, -1.61, 0.54, 0.34, -0.15);
+    // Outer Flanking Standby Instruments cleanly beveled inside the MIP bay (0.54 x 0.38 = exact 1.421:1!)
+    makeScreen(this.textures.createSideInstrumentTexture('pilot'), -2.09, 0.89, -1.61, 0.54, 0.38, 0.15);
+    makeScreen(this.textures.createSideInstrumentTexture('copilot'), 2.09, 0.89, -1.61, 0.54, 0.38, -0.15);
   }
 
   private buildAttitudeInstrument(
@@ -1291,8 +1292,13 @@ export class CockpitMesh {
     // Restrained Pilot header stencil
     this.addLabelPlate(wing, 'PILOT · 机长', 'RADIO / GEAR / BRAKE', '#0ea5e9', 0, -0.74, 1.08, 0.11);
 
-    // VHF Radio Display + Socket
-    const vhfTex = this.textures.createRadioDisplayTexture('118.75', 'VHF 1 · PILOT', '#38bdf8');
+    // VHF Radio Display + Socket (worldAspect accounts for consoleDeck scale 0.94 / 0.84 -> 1:1 square texels!)
+    const vhfTex = this.textures.createRadioDisplayTexture(
+      '118.75',
+      'VHF 1 · PILOT',
+      '#38bdf8',
+      (0.62 * 0.94) / (0.15 * 0.84)
+    );
     const vhfScreen = new THREE.Mesh(
       this.trackGeo(new THREE.PlaneGeometry(0.62, 0.15)),
       this.trackMat(new THREE.MeshBasicMaterial({ map: vhfTex, color: '#dce6f2' }))
@@ -1449,8 +1455,13 @@ export class CockpitMesh {
 
     this.addLabelPlate(wing, 'CO-PILOT · 副机长', 'DUAL VHF / FLAPS 1-4', '#f97316', 0, -0.74, 1.08, 0.11);
 
-    // Dual VHF Radio Display + 2 Sockets (subtle matte color attenuation prevents bloom washout)
-    const vhfTex = this.textures.createRadioDisplayTexture('121.90', 'VHF 2 · CO-PILOT', '#fb923c');
+    // Dual VHF Radio Display + 2 Sockets (exact 8.77:1 aspect matches 0.98 x 0.125 on consoleDeck -> ZERO stretch!)
+    const vhfTex = this.textures.createRadioDisplayTexture(
+      '121.90',
+      'VHF 2 · CO-PILOT',
+      '#fb923c',
+      (0.98 * 0.94) / (0.125 * 0.84)
+    );
     const vhfScreen = new THREE.Mesh(
       this.trackGeo(new THREE.PlaneGeometry(0.98, 0.125)),
       this.trackMat(new THREE.MeshBasicMaterial({ map: vhfTex, color: '#dce6f2' }))
@@ -1639,8 +1650,10 @@ export class CockpitMesh {
     width: number,
     height: number
   ): void {
-    const tex = this.textures.createLabelPlateTexture(title, subtitle, accentHex);
-    const mat = this.trackMat(new THREE.MeshBasicMaterial({ map: tex, color: '#dce6f2' }));
+    // Account for consoleDeck non-uniform scale (0.94 X, 0.84 Z) so every label plate has EXACT 1:1 square texels!
+    const worldAspect = (width * 0.94) / (height * 0.84);
+    const tex = this.textures.createLabelPlateTexture(title, subtitle, accentHex, worldAspect);
+    const mat = this.trackMat(new THREE.MeshBasicMaterial({ map: tex, color: '#e6eef8' }));
     const mesh = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(width, height)), mat);
     mesh.rotation.x = -Math.PI / 2;
     mesh.position.set(x, 0.008, z);
@@ -1894,7 +1907,7 @@ export class CockpitMesh {
         this.root.add(frame);
         frame.position.set(0, 0.89, -1.66);
         frame.rotation.set(Math.PI / 2 - 0.08, 0, 0);
-        frame.scale.set(3.56, 1, 0.44);
+        frame.scale.set(3.56, 1, 0.48);
         frame.visible = true;
         break;
       }
