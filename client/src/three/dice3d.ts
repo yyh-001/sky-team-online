@@ -16,6 +16,7 @@ interface TrayDieRig {
   isHidden: boolean;
   targetValue: number;
   isSelected: boolean;
+  isRecommended: boolean;
   isHovered: boolean;
   hasCoffeeMod: boolean;
   // Smooth transforms
@@ -53,6 +54,7 @@ const TEMP_EXTRA_QUAT = new THREE.Quaternion();
 const TEMP_UP = new THREE.Vector3();
 const X_AXIS = new THREE.Vector3(1, 0, 0);
 const ARC_SPIN_AXIS = new THREE.Vector3(0.4, 1, 0.3).normalize();
+const GUIDE_GOLD_COLOR = new THREE.Color('#fde047');
 
 export class DiceManager {
   public readonly root = new THREE.Group();
@@ -66,6 +68,15 @@ export class DiceManager {
   private readonly copilotMaterials: THREE.MeshPhysicalMaterial[];
   private readonly hiddenMaterials: THREE.MeshPhysicalMaterial[];
   private readonly coffeeCollarMat: THREE.MeshStandardMaterial;
+
+  // Single pooled tutorial spotlight halo + floating chevron pointer for recommended die
+  private readonly guideGroup = new THREE.Group();
+  private readonly guideOuterRing: THREE.Mesh;
+  private readonly guideOuterRingGeo: THREE.BufferGeometry;
+  private readonly guideOuterRingMat: THREE.MeshStandardMaterial;
+  private readonly guideChevron: THREE.Mesh;
+  private readonly guideChevronGeo: THREE.BufferGeometry;
+  private readonly guideChevronMat: THREE.MeshStandardMaterial;
 
   private readonly trayDice: Record<Role, TrayDieRig[]> = {
     pilot: [],
@@ -100,6 +111,34 @@ export class DiceManager {
       emissiveIntensity: 1.25,
       roughness: 0.25,
     });
+
+    // Pooled tutorial spotlight halo + floating emerald-gold downward pointer chevron
+    this.guideOuterRingGeo = new THREE.TorusGeometry(0.118, 0.011, 10, 32);
+    this.guideOuterRingMat = new THREE.MeshStandardMaterial({
+      color: '#34d399',
+      emissive: '#10b981',
+      emissiveIntensity: 2.6,
+      transparent: true,
+      opacity: 0.92,
+      roughness: 0.2,
+    });
+    this.guideOuterRing = new THREE.Mesh(this.guideOuterRingGeo, this.guideOuterRingMat);
+    this.guideOuterRing.rotation.x = Math.PI / 2;
+
+    this.guideChevronGeo = new THREE.ConeGeometry(0.036, 0.068, 4);
+    this.guideChevronMat = new THREE.MeshStandardMaterial({
+      color: '#fde047',
+      emissive: '#34d399',
+      emissiveIntensity: 2.2,
+      roughness: 0.2,
+    });
+    this.guideChevron = new THREE.Mesh(this.guideChevronGeo, this.guideChevronMat);
+    this.guideChevron.rotation.x = Math.PI; // point downward at the recommended die!
+    this.guideChevron.position.y = 0.23;
+
+    this.guideGroup.add(this.guideOuterRing, this.guideChevron);
+    this.guideGroup.visible = false;
+    this.root.add(this.guideGroup);
 
     // Build 4 Pilot tray dice + 4 Co-Pilot tray dice
     (['pilot', 'copilot'] as const).forEach((role) => {
@@ -153,6 +192,7 @@ export class DiceManager {
           isHidden: false,
           targetValue: ((i + (role === 'pilot' ? 1 : 2)) % 6) + 1,
           isSelected: false,
+          isRecommended: false,
           isHovered: false,
           hasCoffeeMod: false,
           basePos,
@@ -195,7 +235,8 @@ export class DiceManager {
   public syncState(
     state: ClientGameState | null,
     selectedDieId: string | null,
-    coffeeDelta: number
+    coffeeDelta: number,
+    recommendedDieId: string | null = null
   ): void {
     // Refresh tray anchor world transforms cleanly
     (['pilot', 'copilot'] as const).forEach((role) => {
@@ -238,6 +279,7 @@ export class DiceManager {
           rig.dieId = `${role}_preview_${i}`;
           rig.targetValue = role === 'pilot' ? [2, 4, 5, 6][i] : [1, 3, 4, 6][i];
           rig.isSelected = false;
+          rig.isRecommended = false;
           rig.hasCoffeeMod = false;
           rig.mesh.material = role === 'pilot' ? this.pilotMaterials : this.copilotMaterials;
           rig.hitboxMesh.userData = { kind: 'die', dieId: rig.dieId, role, selectable: false };
@@ -251,6 +293,7 @@ export class DiceManager {
         if (!die || die.used || state?.phase === 'strategy') {
           rig.visible = false;
           rig.isSelected = false;
+          rig.isRecommended = false;
           rig.mesh.visible = false;
           rig.ringMesh.visible = false;
           rig.hitboxMesh.userData = { kind: 'die', dieId: die?.id ?? '', role, selectable: false };
@@ -272,6 +315,9 @@ export class DiceManager {
 
         const selected = isMine && selectedDieId === die.id;
         rig.isSelected = selected;
+        rig.isRecommended = Boolean(
+          isMine && isMyTurn && !die.used && recommendedDieId === die.id && !selected
+        );
         rig.hasCoffeeMod = selected && coffeeDelta !== 0;
 
         // If selected and coffeeDelta is active, smoothly show adjusted face value!
@@ -381,10 +427,15 @@ export class DiceManager {
     const smooth = 1 - Math.exp(-safeDt / 0.085);
     let anyMoving = false;
 
-    // 1. Update Tray Dice (tumble roll, selection hover lift, coffee aura, face rotation)
+    let recommendedAnchorRig: TrayDieRig | null = null;
+
+    // 1. Update Tray Dice (tumble roll, selection hover lift, tutorial spotlight, coffee aura, face rotation)
     (['pilot', 'copilot'] as const).forEach((role) => {
       for (const rig of this.trayDice[role]) {
         if (!rig.visible) continue;
+        if (rig.isRecommended) {
+          recommendedAnchorRig = rig;
+        }
 
         rig.isHovered = Boolean(
           rig.hitboxMesh.userData.selectable && this.hoveredDieId === rig.dieId
@@ -408,6 +459,9 @@ export class DiceManager {
         if (rig.isSelected) {
           TEMP_POS.y += 0.115 + Math.sin(elapsed * 4.5) * 0.014;
           TEMP_POS.z -= 0.02;
+        } else if (rig.isRecommended) {
+          // Gentle inviting bob so the newcomer immediately spots the recommended 3D die
+          TEMP_POS.y += 0.036 + Math.sin(elapsed * 4.8) * 0.015;
         } else if (rig.isHovered) {
           TEMP_POS.y += 0.042;
         }
@@ -467,6 +521,15 @@ export class DiceManager {
           rig.ringMat.opacity = 0.94;
           rig.ringMesh.scale.setScalar(1.08 + pulse * 0.08);
           rig.ringMesh.rotation.z = elapsed * 1.4;
+        } else if (rig.isRecommended) {
+          // Pulsing emerald-gold guidance ring under the recommended unplaced 3D die
+          const pulse = 0.65 + 0.35 * Math.sin(elapsed * 5.8);
+          rig.ringMat.color.set('#34d399').lerp(GUIDE_GOLD_COLOR, pulse * 0.35);
+          rig.ringMat.emissive.set('#10b981');
+          rig.ringMat.emissiveIntensity = 2.4 + pulse * 1.1;
+          rig.ringMat.opacity = 0.94;
+          rig.ringMesh.scale.setScalar(1.06 + pulse * 0.1);
+          rig.ringMesh.rotation.z = -elapsed * 1.6;
         } else if (rig.isHovered) {
           rig.ringMat.color.set('#ffffff');
           rig.ringMat.emissive.set(role === 'pilot' ? '#38bdf8' : '#fb923c');
@@ -487,6 +550,22 @@ export class DiceManager {
         }
       }
     });
+
+    // Pooled emerald-gold spotlight halo + floating chevron pointer over the recommended unplaced die
+    if (recommendedAnchorRig) {
+      const r: TrayDieRig = recommendedAnchorRig;
+      const pulse = 0.5 + 0.5 * Math.sin(elapsed * 5.6);
+      this.guideGroup.visible = true;
+      this.guideGroup.position.set(r.basePos.x, r.basePos.y - 0.062, r.basePos.z);
+      this.guideOuterRing.scale.setScalar(1.12 + pulse * 0.14);
+      this.guideOuterRingMat.opacity = 0.45 + pulse * 0.45;
+      this.guideOuterRingMat.emissiveIntensity = 2.0 + pulse * 1.4;
+      this.guideChevron.position.y = 0.25 + Math.sin(elapsed * 5.6) * 0.026;
+      this.guideChevron.rotation.y = elapsed * 2.2;
+      this.guideChevronMat.emissiveIntensity = 1.9 + pulse * 1.2;
+    } else {
+      this.guideGroup.visible = false;
+    }
 
     // 2. Update Placed Dice flying smoothly along parabolic arcs into console sockets
     for (const rig of this.placedDice.values()) {
@@ -516,6 +595,10 @@ export class DiceManager {
     this.dieGeometry.dispose();
     this.ringGeometry.dispose();
     this.hitboxGeometry.dispose();
+    this.guideOuterRingGeo.dispose();
+    this.guideOuterRingMat.dispose();
+    this.guideChevronGeo.dispose();
+    this.guideChevronMat.dispose();
     for (const m of this.pilotMaterials) m.dispose();
     for (const m of this.copilotMaterials) m.dispose();
     for (const m of this.hiddenMaterials) m.dispose();

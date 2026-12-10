@@ -6,6 +6,7 @@ import {
   Copy,
   Flame,
   Gauge,
+  GraduationCap,
   LogOut,
   Plane,
   PlaneTakeoff,
@@ -50,6 +51,7 @@ interface LobbyScreenProps {
     vsAI?: boolean;
     autoStart?: boolean;
   }) => void;
+  onStartTutorial: (playerName: string) => void;
   onJoinRoom: (args: { roomCode: string; playerName: string; preferredRole?: Role }) => void;
   onSelectRole: (role: Role) => void;
   onSelectScenario: (scenarioId: string) => void;
@@ -127,6 +129,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   onToggleMute,
   onOpenRules,
   onCreateRoom,
+  onStartTutorial,
   onJoinRoom,
   onSelectRole,
   onSelectScenario,
@@ -141,6 +144,13 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   const [copiedLink, setCopiedLink] = useState(false);
   const [chatText, setChatText] = useState('');
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const [isFirstVisit] = useState<boolean>(() => {
+    try {
+      return !localStorage.getItem('skyteam_tutorial_completed');
+    } catch {
+      return true;
+    }
+  });
 
   useEffect(() => {
     try {
@@ -573,6 +583,23 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             }
           >
             <Bot size={15} /> 单人执飞 · 立即匹配 AI 副驾驶
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-emerald tutorial-launch-btn"
+            style={{ width: '100%', padding: '9px 12px', fontSize: 13.5 }}
+            disabled={!isConnected}
+            onClick={() => onStartTutorial(cleanName)}
+            data-testid="start-tutorial-btn"
+          >
+            <GraduationCap size={16} />
+            <span>新手带飞教学 · 3 分钟上手</span>
+            {isFirstVisit && (
+              <span className="tutorial-first-badge" data-testid="tutorial-first-badge">
+                推荐首飞
+              </span>
+            )}
           </button>
 
           <div className="divider-label">或输入房间码加入联机</div>

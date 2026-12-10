@@ -190,6 +190,35 @@ export interface AIMove {
   reasonZh: string;
 }
 
+export type TutorialCategory =
+  | 'axis'
+  | 'engine'
+  | 'radio'
+  | 'gear'
+  | 'flap'
+  | 'brake'
+  | 'coffee';
+
+export interface TutorialRecommendation {
+  dieId: string;
+  slotId: SlotId;
+  coffeeDelta: number;
+  originalValue: number;
+  adjustedValue: number;
+  category: TutorialCategory;
+  titleZh: string;
+  reasonZh: string;
+  ruleTipZh: string;
+}
+
+export interface LandingChecklistItem {
+  id: 'approach' | 'traffic' | 'axis' | 'gears' | 'flaps' | 'brakes';
+  done: boolean;
+  labelZh: string;
+  detailZh: string;
+  urgent?: boolean;
+}
+
 export interface RoomSummary {
   exists: boolean;
   roomCode?: string;

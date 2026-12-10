@@ -1,17 +1,31 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, X } from 'lucide-react';
+import {
+  explainActionZh,
+  getLandingChecklist,
+  getTutorialRecommendation,
+} from '../../shared/ai';
 import { DEFAULT_SCENARIO_ID } from '../../shared/airports';
 import { getLegalPlacements } from '../../shared/engine';
-import type { LegalPlacement, Role, SlotId } from '../../shared/types';
+import type {
+  ClientGameState,
+  LandingChecklistItem,
+  LegalPlacement,
+  Role,
+  SlotId,
+  TutorialRecommendation,
+} from '../../shared/types';
 import { soundEngine } from './audio/soundEngine';
 import { CockpitScreen } from './components/CockpitScreen';
 import { CockpitViewport, type PerfInfo } from './components/CockpitViewport';
 import { LobbyScreen } from './components/LobbyScreen';
 import { RulesModal } from './components/Modals';
+import type { TutorialConceptId } from './components/TutorialCoach';
 import { useGameSocket } from './hooks/useGameSocket';
 import type { CameraPreset, HoverSlotInfo, QualityPreset } from './three/CockpitScene';
 
 const QUALITY_STORAGE_KEY = 'skyteam_quality_preset_v1';
+const TUTORIAL_COMPLETED_KEY = 'skyteam_tutorial_completed';
 
 function loadSavedQuality(): QualityPreset | null {
   try {
@@ -38,12 +52,21 @@ export const App: React.FC = () => {
   const [coffeeDelta, setCoffeeDelta] = useState<number>(0);
   const [hoverSlotInfo, setHoverSlotInfo] = useState<HoverSlotInfo | null>(null);
 
+  // Interactive Flight School Tutorial state (Solo AI only)
+  const [tutorialMode, setTutorialMode] = useState<boolean>(false);
+  const [partnerNarration, setPartnerNarration] = useState<string | null>(null);
+  const [learnedConcepts, setLearnedConcepts] = useState<Set<TutorialConceptId>>(
+    () => new Set()
+  );
+  const prevStateRef = useRef<ClientGameState | null>(null);
+
   const gameState = socket.gameState;
   const inCockpit = Boolean(gameState && gameState.phase !== 'lobby');
   const yourRole: Role | null = gameState?.yourRole ?? null;
   const isMyTurn = Boolean(
     gameState && yourRole && gameState.phase === 'placement' && gameState.currentTurn === yourRole
   );
+  const tutorialActive = Boolean(inCockpit && gameState?.aiEnabled && tutorialMode);
 
   // Sync previewScenarioId with active room scenario when inside a room
   useEffect(() => {
@@ -52,7 +75,7 @@ export const App: React.FC = () => {
     }
   }, [gameState?.scenarioId]);
 
-  // Reset camera to panoramic cockpit view when launching into flight
+  // Reset camera & hover state on lobby <-> cockpit transitions
   useEffect(() => {
     if (inCockpit) {
       setCameraPreset('cockpit');
@@ -60,8 +83,114 @@ export const App: React.FC = () => {
       setHoverSlotInfo(null);
       setSelectedDieId(null);
       setCoffeeDelta(0);
+      setPartnerNarration(null);
     }
   }, [inCockpit]);
+
+  // Track AI partner move narrations & learned tutorial concepts across state updates
+  useEffect(() => {
+    const prev = prevStateRef.current;
+    prevStateRef.current = gameState;
+
+    if (!gameState || gameState.phase === 'lobby' || !gameState.yourRole) {
+      if (!gameState) {
+        setPartnerNarration(null);
+      }
+      return;
+    }
+
+    const myRole = gameState.yourRole;
+    const partnerRole: Role = myRole === 'pilot' ? 'copilot' : 'pilot';
+
+    // Reset narration if entering a brand new room or fresh game round 1 strategy
+    if (
+      !prev ||
+      prev.roomCode !== gameState.roomCode ||
+      (prev.phase === 'lobby' && gameState.phase === 'strategy') ||
+      (gameState.round === 1 && gameState.phase === 'strategy' && prev.round > 1)
+    ) {
+      setPartnerNarration(null);
+    }
+
+    // Detect partner move & narrate it in plain Chinese
+    if (prev && prev.roomCode === gameState.roomCode && prev.phase === 'placement') {
+      const prevPartnerUsed = prev.dice[partnerRole].filter((d) => d.used).length;
+      const nextPartnerUsed = gameState.dice[partnerRole].filter((d) => d.used).length;
+      const partnerJustMoved =
+        nextPartnerUsed > prevPartnerUsed ||
+        (prev.currentTurn === partnerRole &&
+          (gameState.round > prev.round ||
+            gameState.phase === 'won' ||
+            gameState.phase === 'lost'));
+
+      if (partnerJustMoved) {
+        const narration = explainActionZh(prev, gameState, partnerRole);
+        if (narration) {
+          setPartnerNarration(narration);
+        }
+      } else if (
+        gameState.phase === 'strategy' &&
+        prev.phase === 'placement' &&
+        prev.currentTurn === myRole
+      ) {
+        setPartnerNarration(null);
+      }
+    }
+
+    // Track 6 core tutorial concepts automatically as they happen in flight
+    if (gameState.aiEnabled && tutorialMode) {
+      setLearnedConcepts((current) => {
+        const next = new Set(current);
+        if (gameState.phase === 'placement') {
+          next.add('strategy_silence');
+        }
+        if (gameState.slots.axis_pilot || gameState.slots.axis_copilot) {
+          next.add('axis');
+        }
+        if (
+          gameState.slots.radio_pilot ||
+          gameState.slots.radio_copilot_1 ||
+          gameState.slots.radio_copilot_2
+        ) {
+          next.add('radio');
+        }
+        if (gameState.slots.engine_pilot || gameState.slots.engine_copilot) {
+          next.add('engine');
+        }
+        if (
+          gameState.gears.some(Boolean) ||
+          gameState.flaps.some(Boolean) ||
+          gameState.brakes.some(Boolean)
+        ) {
+          next.add('systems');
+        }
+        if (
+          gameState.coffeeTokens > 0 ||
+          gameState.slots.coffee_1 ||
+          gameState.slots.coffee_2 ||
+          gameState.slots.coffee_3 ||
+          gameState.round >= 7 ||
+          gameState.phase === 'won' ||
+          gameState.phase === 'lost'
+        ) {
+          next.add('coffee_landing');
+        }
+        return next.size === current.size ? current : next;
+      });
+
+      if (
+        gameState.round >= 2 ||
+        gameState.phase === 'won' ||
+        gameState.phase === 'lost'
+      ) {
+        try {
+          localStorage.setItem(TUTORIAL_COMPLETED_KEY, '1');
+        } catch {
+          // ignore storage errors
+        }
+      }
+    }
+  }, [gameState, tutorialMode]);
 
   // Flight-sim keyboard shortcuts: 1/2/3 switch 3D camera presets, Esc deselects die
   useEffect(() => {
@@ -111,6 +240,63 @@ export const App: React.FC = () => {
     [legalPlacements]
   );
 
+  // Live tutorial recommendation (Solo AI tutorial mode + your turn only)
+  const tutorialRecommendation = useMemo<TutorialRecommendation | null>(() => {
+    if (!tutorialActive || !gameState || !yourRole || !isMyTurn) return null;
+    return getTutorialRecommendation(gameState, yourRole);
+  }, [tutorialActive, gameState, yourRole, isMyTurn]);
+
+  // Live 6-item Safe Landing Checklist (available in both Solo & 2P Online!)
+  const landingChecklist = useMemo<LandingChecklistItem[]>(() => {
+    if (!gameState || gameState.phase === 'lobby') return [];
+    return getLandingChecklist(gameState);
+  }, [gameState]);
+
+  const handleStartTutorial = useCallback(
+    (playerName: string) => {
+      setTutorialMode(true);
+      setLearnedConcepts(new Set());
+      setPartnerNarration(null);
+      setPreviewScenarioId('yul');
+      socket.createRoom({
+        playerName,
+        role: 'pilot',
+        scenarioId: 'yul',
+        vsAI: true,
+        autoStart: true,
+      });
+    },
+    [socket]
+  );
+
+  const handleCreateRoom = useCallback(
+    (args: {
+      playerName: string;
+      role: Role;
+      scenarioId: string;
+      vsAI?: boolean;
+      autoStart?: boolean;
+    }) => {
+      setTutorialMode(false);
+      setPartnerNarration(null);
+      socket.createRoom(args);
+    },
+    [socket]
+  );
+
+  const handleJoinRoom = useCallback(
+    (args: { roomCode: string; playerName: string; preferredRole?: Role }) => {
+      setTutorialMode(false);
+      setPartnerNarration(null);
+      socket.joinRoom(args);
+    },
+    [socket]
+  );
+
+  const handleToggleTutorial = useCallback(() => {
+    setTutorialMode((prev) => !prev);
+  }, []);
+
   const handleChangeQuality = useCallback((preset: QualityPreset) => {
     setQualityPreset(preset);
     setPerfInfo((prev) => (prev ? { ...prev, quality: preset } : prev));
@@ -148,6 +334,24 @@ export const App: React.FC = () => {
       soundEngine.playUiTick();
       setSelectedDieId((prev) => (prev === dieId ? null : dieId));
       setCoffeeDelta(0);
+    },
+    [gameState, yourRole, isMyTurn]
+  );
+
+  const handleApplyRecommendation = useCallback(
+    (dieId: string, recCoffeeDelta: number) => {
+      if (!gameState || !yourRole || !isMyTurn) return;
+      const target = gameState.dice[yourRole].find((d) => d.id === dieId && !d.used);
+      if (!target) return;
+      soundEngine.playUiTick();
+      setSelectedDieId(dieId);
+      const clampedDelta =
+        Math.abs(recCoffeeDelta) <= gameState.coffeeTokens &&
+        target.value + recCoffeeDelta >= 1 &&
+        target.value + recCoffeeDelta <= 6
+          ? recCoffeeDelta
+          : 0;
+      setCoffeeDelta(clampedDelta);
     },
     [gameState, yourRole, isMyTurn]
   );
@@ -211,6 +415,12 @@ export const App: React.FC = () => {
     [inCockpit]
   );
 
+  const handleLeaveRoom = useCallback(() => {
+    setTutorialMode(false);
+    setPartnerNarration(null);
+    socket.leaveRoom();
+  }, [socket]);
+
   // Reflect actual active quality (including software-GPU auto-start or adaptive stepdown)
   const activeQuality: QualityPreset = perfInfo?.quality ?? qualityPreset ?? 'balanced';
 
@@ -223,6 +433,8 @@ export const App: React.FC = () => {
         selectedDieId={selectedDie?.id ?? null}
         coffeeDelta={coffeeDelta}
         legalSlots={legalSlots}
+        recommendedDieId={tutorialRecommendation?.dieId ?? null}
+        recommendedSlotId={tutorialRecommendation?.slotId ?? null}
         cameraPreset={cameraPreset}
         qualityPreset={qualityPreset}
         lastSoundCue={socket.lastSoundCue}
@@ -259,11 +471,18 @@ export const App: React.FC = () => {
           cameraPreset={cameraPreset}
           qualityPreset={activeQuality}
           perfInfo={perfInfo}
+          tutorialActive={tutorialActive}
+          tutorialRecommendation={tutorialRecommendation}
+          landingChecklist={landingChecklist}
+          partnerNarration={partnerNarration}
+          learnedConcepts={learnedConcepts}
           muted={muted}
           onSelectDie={handleSelectDie}
+          onApplyRecommendation={handleApplyRecommendation}
           onAdjustCoffee={handleAdjustCoffee}
           onChangeCameraPreset={setCameraPreset}
           onChangeQualityPreset={handleChangeQuality}
+          onToggleTutorial={handleToggleTutorial}
           onToggleMute={handleToggleMute}
           onOpenRules={() => setShowRules(true)}
           onSendChat={socket.sendChat}
@@ -271,7 +490,7 @@ export const App: React.FC = () => {
           onInitiateReroll={handleClickReroll}
           onConfirmReroll={socket.confirmReroll}
           onRematch={socket.rematch}
-          onLeaveRoom={socket.leaveRoom}
+          onLeaveRoom={handleLeaveRoom}
         />
       ) : (
         <LobbyScreen
@@ -285,14 +504,15 @@ export const App: React.FC = () => {
           muted={muted}
           onToggleMute={handleToggleMute}
           onOpenRules={() => setShowRules(true)}
-          onCreateRoom={socket.createRoom}
-          onJoinRoom={socket.joinRoom}
+          onCreateRoom={handleCreateRoom}
+          onStartTutorial={handleStartTutorial}
+          onJoinRoom={handleJoinRoom}
           onSelectRole={socket.selectRole}
           onSelectScenario={socket.selectScenario}
           onToggleAI={socket.toggleAI}
           onStartGame={socket.startGame}
           onSendChat={socket.sendChat}
-          onLeaveRoom={socket.leaveRoom}
+          onLeaveRoom={handleLeaveRoom}
         />
       )}
 

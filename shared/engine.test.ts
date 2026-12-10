@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { AIRPORT_SCENARIOS, getScenarioById } from './airports';
-import { chooseAIMove, chooseAIReroll } from './ai';
+import {
+  chooseAIMove,
+  chooseAIReroll,
+  explainActionZh,
+  getLandingChecklist,
+  getTutorialRecommendation,
+} from './ai';
 import {
   createInitialGameState,
   getEffectiveBrakeThreshold,
@@ -594,5 +600,132 @@ describe('AI Partner Full-Game Compliance & Intelligence', () => {
       expect(['won', 'lost']).toContain(state.phase);
       expect(state.endReasonZh).toBeTruthy();
     }
+  });
+});
+
+describe('Interactive Flight School Tutorial Helpers', () => {
+  it('always recommends a legal move on masked ClientGameState without relying on hidden opponent dice', () => {
+    const rng = makeSeededRng(2026);
+    let state = startGame(createInitialGameState('TUT1', 'yul'));
+    state = rollDiceForRound(state, rng);
+
+    // Run through multiple turns verifying masked ClientGameState recommendation is always strictly legal
+    for (let turn = 0; turn < 8 && state.phase === 'placement'; turn += 1) {
+      const activeRole = state.currentTurn;
+      const otherRole: Role = activeRole === 'pilot' ? 'copilot' : 'pilot';
+      const masked = sanitizeStateForRole(state, activeRole, dummyMeta);
+
+      // Confirm opponent unplaced dice really are 0
+      expect(
+        masked.dice[otherRole].filter((d) => !d.used).every((d) => d.value === 0)
+      ).toBe(true);
+
+      // Off-turn role gets null
+      expect(getTutorialRecommendation(masked, otherRole)).toBeNull();
+
+      const rec = getTutorialRecommendation(masked, activeRole);
+      expect(rec).not.toBeNull();
+      expect(rec!.titleZh.length).toBeGreaterThan(2);
+      expect(rec!.reasonZh.length).toBeGreaterThan(6);
+      expect(rec!.ruleTipZh.length).toBeGreaterThan(6);
+
+      // Verify recommended move is strictly legal on real state and executes cleanly
+      const legal = getLegalPlacements(state, activeRole, rec!.dieId, rec!.coffeeDelta);
+      expect(legal.some((p) => p.slotId === rec!.slotId)).toBe(true);
+
+      state = placeDie(state, activeRole, rec!.dieId, rec!.slotId, rec!.coffeeDelta).state;
+    }
+  });
+
+  it('returns null outside placement phase and builds accurate 6-item landing checklist', () => {
+    const strat = startGame(createInitialGameState('TUT2', 'yul'));
+    expect(getTutorialRecommendation(strat, 'pilot')).toBeNull();
+
+    const startChecklist = getLandingChecklist(strat);
+    expect(startChecklist).toHaveLength(6);
+    expect(startChecklist.map((i) => i.id)).toEqual([
+      'approach',
+      'traffic',
+      'axis',
+      'gears',
+      'flaps',
+      'brakes',
+    ]);
+    expect(startChecklist.find((i) => i.id === 'axis')?.done).toBe(true);
+    expect(startChecklist.find((i) => i.id === 'approach')?.done).toBe(false);
+    expect(startChecklist.find((i) => i.id === 'gears')?.detailZh).toBe('0/3');
+    expect(startChecklist.find((i) => i.id === 'flaps')?.detailZh).toBe('0/4');
+
+    // Ready-to-win state: all 6 checklist items must be done=true
+    const winningReady = makeFixedState('yul', [2, 2, 1, 1], [2, 2, 1, 1], {
+      round: 7,
+      altitude: 0,
+      approachPos: 6,
+      approachTraffic: [0, 0, 0, 0, 0, 0, 0],
+      axis: 0,
+      gears: [true, true, true],
+      flaps: [true, true, true, true],
+      brakes: [true, true, true],
+      brakeThreshold: 6,
+      lastSpeed: 4,
+    });
+    const winChecklist = getLandingChecklist(winningReady);
+    expect(winChecklist.every((i) => i.done)).toBe(true);
+
+    // Axis danger state flags urgent=true
+    const tilted = { ...winningReady, axis: 2 };
+    const axisItem = getLandingChecklist(tilted).find((i) => i.id === 'axis')!;
+    expect(axisItem.done).toBe(false);
+    expect(axisItem.urgent).toBe(true);
+  });
+
+  it('narrates partner moves clearly including mid-round placements and round-ending 8th die', () => {
+    let state = makeFixedState('yul', [3, 4, 2, 5], [3, 2, 4, 1], {
+      approachTraffic: [0, 0, 1, 2, 1, 3, 2],
+    });
+    // Pilot places axis 3
+    state = placeDie(state, 'pilot', 'r1_p_0', 'axis_pilot').state;
+    const prevMasked = sanitizeStateForRole(state, 'pilot', dummyMeta);
+
+    // Copilot places axis 3 -> resolves to 0°!
+    const afterAxis = placeDie(state, 'copilot', 'r1_c_0', 'axis_copilot').state;
+    const nextMasked = sanitizeStateForRole(afterAxis, 'pilot', dummyMeta);
+    const axisStory = explainActionZh(prevMasked, nextMasked, 'copilot');
+    expect(axisStory).toContain('副驾');
+    expect(axisStory).toContain('机翼轴线');
+    expect(axisStory).toContain('0°');
+
+    // Copilot clears traffic via radio (pos 0 + die 3 - 1 = index 2)
+    let st2 = makeFixedState('yul', [3, 4, 2, 5], [3, 2, 4, 1]);
+    st2 = placeDie(st2, 'pilot', 'r1_p_0', 'axis_pilot').state;
+    const beforeRadio = sanitizeStateForRole(st2, 'pilot', dummyMeta);
+    const afterRadio = placeDie(st2, 'copilot', 'r1_c_0', 'radio_copilot_1').state;
+    const radioStory = explainActionZh(
+      beforeRadio,
+      sanitizeStateForRole(afterRadio, 'pilot', dummyMeta),
+      'copilot'
+    );
+    expect(radioStory).toContain('无线电');
+    expect(radioStory).toContain('清除');
+
+    // Round-ending 8th die placement resets slots -> still narrates descent cleanly!
+    let st3 = makeFixedState('yul', [2, 2, 2, 2], [2, 2, 2, 2], {
+      approachTraffic: [0, 0, 0, 0, 0, 0, 0],
+    });
+    st3 = placeDie(st3, 'pilot', 'r1_p_0', 'axis_pilot').state;
+    st3 = placeDie(st3, 'copilot', 'r1_c_0', 'axis_copilot').state;
+    st3 = placeDie(st3, 'pilot', 'r1_p_1', 'engine_pilot').state;
+    st3 = placeDie(st3, 'copilot', 'r1_c_1', 'engine_copilot').state;
+    st3 = placeDie(st3, 'pilot', 'r1_p_2', 'radio_pilot').state;
+    st3 = placeDie(st3, 'copilot', 'r1_c_2', 'radio_copilot_1').state;
+    st3 = placeDie(st3, 'pilot', 'r1_p_3', 'coffee_1').state;
+    const beforeLast = sanitizeStateForRole(st3, 'pilot', dummyMeta);
+    const afterLast = placeDie(st3, 'copilot', 'r1_c_3', 'coffee_2').state;
+    const endStory = explainActionZh(
+      beforeLast,
+      sanitizeStateForRole(afterLast, 'pilot', dummyMeta),
+      'copilot'
+    );
+    expect(endStory).toContain('5000ft');
   });
 });

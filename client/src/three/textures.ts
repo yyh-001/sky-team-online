@@ -1452,37 +1452,37 @@ export class CockpitTextureBank {
     ctx.lineWidth = 3;
     ctx.strokeRect(4, 4, w - 8, h - 8);
 
-    // 4 Autopilot digital LED readout windows (SPD / HDG / ALT / V/S)
+    // 4 Autopilot digital LED readout windows (SPD / HDG / ALT / V/S) with clean spacing from center FCU badges
     const windows: Array<{ x: number; label: string; val: string }> = [
-      { x: 140, label: 'IAS / MACH', val: '142' },
-      { x: 350, label: 'HDG / TRK', val: '240°' },
-      { x: 674, label: 'ALTITUDE', val: '6000' },
-      { x: 884, label: 'V / S', val: '-0700' },
+      { x: 112, label: 'IAS / MACH', val: '142' },
+      { x: 288, label: 'HDG / TRK', val: '240°' },
+      { x: 736, label: 'ALTITUDE', val: '6000' },
+      { x: 912, label: 'V / S', val: '-0700' },
     ];
 
     for (const win of windows) {
       ctx.fillStyle = '#070b12';
-      drawRoundedRect(ctx, win.x - 68, 36, 136, 48, 6);
+      drawRoundedRect(ctx, win.x - 62, 36, 124, 48, 6);
       ctx.fill();
       ctx.strokeStyle = 'rgba(100, 116, 139, 0.45)';
       ctx.lineWidth = 2;
       ctx.stroke();
 
       ctx.fillStyle = '#94a3b8';
-      ctx.font = '700 17px "Consolas", monospace';
+      ctx.font = '700 16px "Consolas", monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(win.label, win.x, 21);
 
       ctx.fillStyle = '#fbbf24';
-      ctx.font = '800 32px "Consolas", monospace';
+      ctx.font = '800 30px "Consolas", monospace';
       ctx.fillText(win.val, win.x, 62);
     }
 
-    // Center AP mode illuminated buttons (AP1 / AP2 / LOC / APPR)
+    // Center AP mode illuminated buttons (AP1 / AP2 / LOC / APPR) cleanly centered between x=402..622
     const modes = ['A/P 1', 'A/P 2', 'LOC', 'APPR'];
     modes.forEach((m, idx) => {
-      const bx = 468 + idx * 54 - 24;
+      const bx = 428 + idx * 56 - 24;
       const by = 40;
       ctx.fillStyle = '#0d1a16';
       drawRoundedRect(ctx, bx, by, 48, 42, 5);

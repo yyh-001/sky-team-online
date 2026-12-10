@@ -40,6 +40,8 @@ export interface CockpitSceneViewState {
   selectedDieId: string | null;
   coffeeDelta: number;
   legalSlots: SlotId[];
+  recommendedDieId?: string | null;
+  recommendedSlotId?: SlotId | null;
 }
 
 const WHITE_COLOR = new THREE.Color('#ffffff');
@@ -529,8 +531,18 @@ export class CockpitScene {
 
     this.textures?.updateAvionicsDisplays(gs, scenario);
     this.world?.syncState(gs, scenario);
-    this.cockpit?.syncState(gs, scenario, this.viewState.legalSlots);
-    this.dice?.syncState(gs, this.viewState.selectedDieId, this.viewState.coffeeDelta);
+    this.cockpit?.syncState(
+      gs,
+      scenario,
+      this.viewState.legalSlots,
+      this.viewState.recommendedSlotId ?? null
+    );
+    this.dice?.syncState(
+      gs,
+      this.viewState.selectedDieId,
+      this.viewState.coffeeDelta,
+      this.viewState.recommendedDieId ?? null
+    );
 
     this.refreshSkyIBL(scenario.id);
     this.updateCameraTargets();

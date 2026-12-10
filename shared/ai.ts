@@ -1,10 +1,24 @@
 import {
   getAllLegalMovesForRole,
   getEffectiveBrakeThreshold,
+  getLegalPlacements,
   getMandatorySlotsForRole,
   placeDie,
+  SLOT_DEFINITIONS,
 } from './engine';
-import type { AIMove, GameState, LegalPlacement, Role } from './types';
+import type {
+  AIMove,
+  ClientGameState,
+  GameState,
+  LandingChecklistItem,
+  LegalPlacement,
+  Role,
+  SlotId,
+  TutorialCategory,
+  TutorialRecommendation,
+} from './types';
+
+export type { LandingChecklistItem, TutorialCategory, TutorialRecommendation };
 
 function remainingSwitchesForRole(state: GameState, role: Role): number {
   if (role === 'pilot') {
@@ -678,4 +692,450 @@ export function chooseAIReroll(state: GameState, role: Role): string[] {
   }
 
   return toReroll;
+}
+
+function slotCategory(slotId: SlotId): TutorialCategory {
+  if (slotId === 'axis_pilot' || slotId === 'axis_copilot') return 'axis';
+  if (slotId === 'engine_pilot' || slotId === 'engine_copilot') return 'engine';
+  if (
+    slotId === 'radio_pilot' ||
+    slotId === 'radio_copilot_1' ||
+    slotId === 'radio_copilot_2'
+  ) {
+    return 'radio';
+  }
+  if (slotId === 'gear_1' || slotId === 'gear_2' || slotId === 'gear_3') {
+    return 'gear';
+  }
+  if (
+    slotId === 'flap_1' ||
+    slotId === 'flap_2' ||
+    slotId === 'flap_3' ||
+    slotId === 'flap_4'
+  ) {
+    return 'flap';
+  }
+  if (slotId === 'brake_1' || slotId === 'brake_2' || slotId === 'brake_3') {
+    return 'brake';
+  }
+  return 'coffee';
+}
+
+function fmtAxisShort(axis: number): string {
+  if (axis === 0) return '0°（水平）';
+  return axis > 0 ? `+${axis}°（右倾）` : `${axis}°（左倾）`;
+}
+
+function actorLabelZh(role: Role): string {
+  return role === 'pilot' ? '机长' : '副驾';
+}
+
+/**
+ * Recommends the best single next move for `role` with beginner-friendly Chinese explanations.
+ * Strictly safe on masked `ClientGameState` (never inspects opponent's unplaced dice values).
+ */
+export function getTutorialRecommendation(
+  state: GameState | ClientGameState,
+  role: Role
+): TutorialRecommendation | null {
+  if (state.phase !== 'placement' || state.currentTurn !== role) {
+    return null;
+  }
+
+  const unused = state.dice[role].filter((d) => !d.used && d.value >= 1 && d.value <= 6);
+  if (unused.length === 0) {
+    return null;
+  }
+
+  let move: AIMove;
+  try {
+    move = chooseAIMove(state, role);
+  } catch {
+    return null;
+  }
+
+  const die = unused.find((d) => d.id === move.dieId);
+  if (!die) return null;
+
+  const legal = getLegalPlacements(state, role, move.dieId, move.coffeeDelta);
+  const placement = legal.find((p) => p.slotId === move.slotId);
+  if (!placement) return null;
+
+  const { slotId, adjustedValue, coffeeUsed } = placement;
+  const originalValue = die.value;
+  const category = slotCategory(slotId);
+  const slotLabel = SLOT_DEFINITIONS[slotId].labelZh;
+  const airportIndex = state.approachTraffic.length - 1;
+  const distToAirport = Math.max(0, airportIndex - state.approachPos);
+  const coffeePhrase =
+    coffeeUsed > 0
+      ? `（先用 ${coffeeUsed} 杯咖啡把 ${originalValue} 调成 ${adjustedValue}）`
+      : '';
+
+  const unfilledMandatory = getMandatorySlotsForRole(role).filter(
+    (s) => !state.slots[s]
+  );
+  const mandatoryForced = unused.length <= unfilledMandatory.length;
+  const mandatoryPrefix = mandatoryForced
+    ? `本回合剩余 ${unused.length} 颗骰子必须填满必选槽：`
+    : '';
+
+  let titleZh = '';
+  let reasonZh = '';
+  let ruleTipZh = '';
+
+  if (category === 'axis') {
+    ruleTipZh =
+      '轴线规则：副驾点数 − 机长点数 = 倾斜变化；达到 ±3 立即侧翻，最终落地时必须归零（0°）。';
+    const partnerSlot: SlotId =
+      slotId === 'axis_pilot' ? 'axis_copilot' : 'axis_pilot';
+    const partnerPlaced = state.slots[partnerSlot];
+    if (partnerPlaced) {
+      const projected = placement.projectedAxis ?? state.axis;
+      const windNote =
+        state.currentWind !== 0
+          ? `（回合末横风 ${state.currentWind > 0 ? `+${state.currentWind}` : state.currentWind} 后为 ${fmtAxisShort(projected + state.currentWind)}）`
+          : '';
+      titleZh =
+        projected === 0 ? '精准拉平机翼至 0°' : '先稳住机翼轴线防侧翻';
+      reasonZh = `${mandatoryPrefix}把点数 ${adjustedValue}${coffeePhrase} 放入「${slotLabel}」：搭档已放 ${partnerPlaced.value}，结算后机身轴线为 ${fmtAxisShort(projected)}${windNote}，远离 ±3 侧翻红区。`;
+    } else {
+      titleZh = '先稳住机翼轴线';
+      const currentDesc =
+        state.axis === 0
+          ? '居中点数最容易让搭档配平'
+          : `当前机身偏在 ${fmtAxisShort(state.axis)}，放 ${adjustedValue} 方便搭档把机翼拉回水平`;
+      reasonZh = `${mandatoryPrefix}把点数 ${adjustedValue}${coffeePhrase} 放入「${slotLabel}」：副驾点数 − 机长点数 = 倾斜格数，${currentDesc}。`;
+    }
+  } else if (category === 'engine') {
+    const partnerSlot: SlotId =
+      slotId === 'engine_pilot' ? 'engine_copilot' : 'engine_pilot';
+    const partnerPlaced = state.slots[partnerSlot];
+    if (state.altitude === 0) {
+      const effBrake = getEffectiveBrakeThreshold(state);
+      ruleTipZh =
+        '最终着陆（0ft）规则：双方引擎点数之和必须 ≤ 有效刹车阈值，否则冲出跑道！';
+      titleZh = '轻推引擎确保安全刹停';
+      if (partnerPlaced) {
+        const speed = placement.projectedSpeed ?? adjustedValue + partnerPlaced.value;
+        reasonZh = `${mandatoryPrefix}把点数 ${adjustedValue}${coffeePhrase} 放入「${slotLabel}」：与搭档合计着陆速度 ${speed} ≤ 有效刹车阈值 ${effBrake}，可稳稳刹停在跑道内！`;
+      } else {
+        reasonZh = `${mandatoryPrefix}现在是 0ft 最终着陆回合，先把小点数 ${adjustedValue}${coffeePhrase} 放入「${slotLabel}」，为搭档留出足够刹停余量（总速度须 ≤ ${effBrake}）。`;
+      }
+    } else {
+      ruleTipZh = `引擎规则：总推力 ≤ 蓝线(${state.blueAero})前进 0 格，${state.blueAero + 1}~${state.orangeAero} 前进 1 格，>${state.orangeAero} 前进 2 格；撞到飞机或飞越跑道即坠毁。`;
+      if (partnerPlaced) {
+        const speed = placement.projectedSpeed ?? adjustedValue + partnerPlaced.value;
+        const advance = placement.projectedAdvance ?? 0;
+        const remainAfter = Math.max(0, airportIndex - (state.approachPos + advance));
+        titleZh =
+          advance === 0
+            ? '控速悬停避开前方阻塞'
+            : advance === 2
+              ? '全速推进 2 格追赶进近'
+              : '控制引擎安全前进 1 格';
+        const fuelNote =
+          state.fuel !== undefined ? `（消耗 ${speed} 燃油）` : '';
+        reasonZh = `${mandatoryPrefix}把点数 ${adjustedValue}${coffeePhrase} 放入「${slotLabel}」：与搭档（${partnerPlaced.value}）合计总推力 ${speed}，本轮安全前进 ${advance} 格，距跑道还剩 ${remainAfter} 格${fuelNote}。`;
+      } else {
+        const nextBlocked =
+          state.approachPos + 1 < state.approachTraffic.length &&
+          state.approachTraffic[state.approachPos + 1] > 0;
+        titleZh = nextBlocked ? '低推力控速防撞机' : '控制引擎推进节奏';
+        const pacingHint = nextBlocked
+          ? '正前方航道还有飞机，放低点数避免总推力过大撞机'
+          : distToAirport === 0
+            ? '已抵达跑道上空，放小点数防止飞越机场'
+            : `目前距跑道还有 ${distToAirport} 格，放 ${adjustedValue} 便于搭档凑出 ${state.blueAero + 1}~${state.orangeAero} 推力平稳进近`;
+        reasonZh = `${mandatoryPrefix}把点数 ${adjustedValue}${coffeePhrase} 放入「${slotLabel}」：${pacingHint}。`;
+      }
+    }
+  } else if (category === 'radio') {
+    ruleTipZh =
+      '无线电规则：点数 N 清除从当前位置数第 N 格（当前格=1、前方第 1 格=2…）的 1 架飞机。';
+    if (placement.radioWillClear && placement.radioTargetIndex !== undefined) {
+      const dist = placement.radioTargetIndex - state.approachPos;
+      titleZh =
+        dist <= 1 ? '立即用无线电清掉前方客机！' : '用无线电提前清理航道';
+      const targetDesc =
+        dist === 0
+          ? '当前跑道格'
+          : placement.radioTargetIndex === airportIndex
+            ? `前方第 ${dist} 格（机场跑道）`
+            : `前方第 ${dist} 格`;
+      reasonZh = `把点数 ${adjustedValue}${coffeePhrase} 放进「${slotLabel}」，可直接清除${targetDesc}的 1 架飞机，防止后续推进时发生空中相撞！`;
+    } else {
+      titleZh = '用无线电槽安全消化多余点数';
+      reasonZh = `当前航道无迫切清除目标，将点数 ${adjustedValue} 放入「${slotLabel}」作为安全弃骰，把好点数留给轴线与引擎。`;
+    }
+  } else if (category === 'gear') {
+    const deployed = state.gears.filter(Boolean).length;
+    ruleTipZh =
+      '起落架规则（机长专属）：落地前 3 组必须全部展开（顺序不限）；每展开 1 组，蓝色气动线 +1。';
+    titleZh = '展开起落架并右推蓝线';
+    reasonZh = `把点数 ${adjustedValue}${coffeePhrase} 放入「${slotLabel}」：永久放下这组起落架（完成 ${deployed + 1}/3），同时蓝色减速线 ${state.blueAero} → ${state.blueAero + 1}。`;
+  } else if (category === 'flap') {
+    const deployed = state.flaps.filter(Boolean).length;
+    ruleTipZh =
+      '襟翼规则（副驾专属）：落地前须按 1→2→3→4 顺序全部展开；每展开 1 组，橙色气动线 +1。';
+    titleZh = '按序展开襟翼扩展安全速域';
+    reasonZh = `把点数 ${adjustedValue}${coffeePhrase} 放入「${slotLabel}」：永久完成第 ${deployed + 1}/4 级襟翼，橙色气动线 ${state.orangeAero} → ${state.orangeAero + 1}。`;
+  } else if (category === 'brake') {
+    const nextThreshold =
+      slotId === 'brake_1' ? 2 : slotId === 'brake_2' ? 4 : 6;
+    ruleTipZh =
+      '刹车规则（机长专属）：须按 2 → 4 → 6 顺序激活，决定 0ft 最终着陆时的最大允许速度。';
+    titleZh = '按顺序预热刹车';
+    reasonZh = `把点数 ${adjustedValue}${coffeePhrase} 放入「${slotLabel}」：永久将刹车阈值提升至 ${nextThreshold}，最终着陆更不容易冲出跑道！`;
+  } else {
+    ruleTipZh =
+      '咖啡规则（双方共用，上限 3 杯）：任意点数均可泡咖啡；后续放骰可消耗 1 杯把点数 ±1。';
+    if (state.coffeeTokens < 3) {
+      titleZh = '泡一杯咖啡留着调点';
+      reasonZh = `把点数 ${adjustedValue} 放入「${slotLabel}」：获得 1 杯专注咖啡（${state.coffeeTokens} → ${state.coffeeTokens + 1}/3），关键时刻能把骰子 ±1 精准救场！`;
+    } else {
+      titleZh = '用咖啡槽安全消化多余点数';
+      reasonZh = `当前专注咖啡已满（3/3），把点数 ${adjustedValue} 放入「${slotLabel}」安全消化，保留核心点数给必选槽。`;
+    }
+  }
+
+  return {
+    dieId: move.dieId,
+    slotId,
+    coffeeDelta: move.coffeeDelta,
+    originalValue,
+    adjustedValue,
+    category,
+    titleZh,
+    reasonZh,
+    ruleTipZh,
+  };
+}
+
+/**
+ * Returns the 6 core safe-landing checklist items with live completion & urgency status.
+ */
+export function getLandingChecklist(
+  state: GameState | ClientGameState
+): LandingChecklistItem[] {
+  const airportIndex = state.approachTraffic.length - 1;
+  const distRemaining = Math.max(0, airportIndex - state.approachPos);
+  const normalRoundsRemaining = Math.max(0, 6 - state.round);
+
+  const runwayPlanes = state.approachTraffic[airportIndex] ?? 0;
+  const aheadPlanes = state.approachTraffic
+    .slice(state.approachPos)
+    .reduce((sum, count) => sum + count, 0);
+  const nextSpaceBlocked =
+    state.approachPos + 1 < state.approachTraffic.length &&
+    state.approachTraffic[state.approachPos + 1] > 0;
+
+  const gearsCount = state.gears.filter(Boolean).length;
+  const flapsCount = state.flaps.filter(Boolean).length;
+  const effBrake = getEffectiveBrakeThreshold(state);
+  const hasIce = effBrake < state.brakeThreshold;
+
+  const brakesReady =
+    state.altitude === 0 && state.lastSpeed !== null
+      ? state.lastSpeed <= effBrake
+      : state.brakeThreshold >= 2 && effBrake >= 2;
+
+  const brakeDetail =
+    state.altitude === 0 && state.lastSpeed !== null
+      ? `速度 ${state.lastSpeed} / 阈值 ${effBrake}`
+      : hasIce
+        ? `有效阈值 ${effBrake}（结冰-1，落地须 ≥ 推力）`
+        : `阈值 ${effBrake}/6（0ft 须 ≥ 引擎推力）`;
+
+  return [
+    {
+      id: 'approach',
+      done: state.approachPos === airportIndex,
+      labelZh: '抵达机场跑道',
+      detailZh:
+        state.approachPos === airportIndex
+          ? '已抵近跑道'
+          : `还差 ${distRemaining} 格`,
+      urgent:
+        state.approachPos !== airportIndex &&
+        (state.altitude <= 1000 || distRemaining > normalRoundsRemaining * 2),
+    },
+    {
+      id: 'traffic',
+      done: aheadPlanes === 0,
+      labelZh: '跑道与航道清空',
+      detailZh:
+        aheadPlanes === 0
+          ? '航道全空'
+          : runwayPlanes > 0
+            ? `前方 ${aheadPlanes} 架（跑道 ${runwayPlanes}）`
+            : `前方 ${aheadPlanes} 架`,
+      urgent:
+        aheadPlanes > 0 &&
+        (nextSpaceBlocked || state.altitude <= 1000),
+    },
+    {
+      id: 'axis',
+      done: state.axis === 0,
+      labelZh: '机翼归零水平',
+      detailZh: fmtAxisShort(state.axis),
+      urgent:
+        Math.abs(state.axis) >= 2 ||
+        (state.altitude === 0 && state.axis !== 0),
+    },
+    {
+      id: 'gears',
+      done: gearsCount === 3,
+      labelZh: '起落架全展开',
+      detailZh: `${gearsCount}/3`,
+      urgent: gearsCount < 3 && state.round >= 6,
+    },
+    {
+      id: 'flaps',
+      done: flapsCount === 4,
+      labelZh: '襟翼全展开',
+      detailZh: `${flapsCount}/4`,
+      urgent: flapsCount < 4 && state.round >= 6,
+    },
+    {
+      id: 'brakes',
+      done: brakesReady,
+      labelZh: '刹车已预热',
+      detailZh: brakeDetail,
+      urgent:
+        !brakesReady ||
+        (state.altitude === 0 &&
+          state.lastSpeed !== null &&
+          state.lastSpeed > effBrake) ||
+        (state.round >= 6 && effBrake < 4),
+    },
+  ];
+}
+
+/**
+ * Narrates what `actorRole` (e.g. AI partner) just did between `prev` and `next` in plain Chinese.
+ */
+export function explainActionZh(
+  prev: GameState | ClientGameState,
+  next: GameState | ClientGameState,
+  actorRole: Role
+): string | null {
+  const actor = actorLabelZh(actorRole);
+
+  // Detect newly occupied slot within the same round
+  const addedEntry = (Object.keys(next.slots) as SlotId[]).find((slotId) => {
+    const placed = next.slots[slotId];
+    return Boolean(placed && !prev.slots[slotId] && placed.role === actorRole);
+  });
+
+  if (addedEntry) {
+    const placed = next.slots[addedEntry]!;
+    const coffeeNote =
+      placed.coffeeUsed > 0 ? `（消耗 ${placed.coffeeUsed} 杯咖啡调点）` : '';
+
+    if (addedEntry === 'axis_pilot' || addedEntry === 'axis_copilot') {
+      const partnerSlot: SlotId =
+        addedEntry === 'axis_pilot' ? 'axis_copilot' : 'axis_pilot';
+      if (next.slots[partnerSlot]) {
+        return `${actor}把 ${placed.value}${coffeeNote} 放入机翼轴线，结算后机身当前在 ${fmtAxisShort(next.axis)}！`;
+      }
+      return `${actor}先把 ${placed.value}${coffeeNote} 放入机翼轴线，等你稍后配平机翼。`;
+    }
+
+    if (addedEntry === 'engine_pilot' || addedEntry === 'engine_copilot') {
+      const partnerSlot: SlotId =
+        addedEntry === 'engine_pilot' ? 'engine_copilot' : 'engine_pilot';
+      if (next.slots[partnerSlot] && next.lastSpeed !== null) {
+        if (prev.altitude === 0) {
+          const effBrake = getEffectiveBrakeThreshold(next);
+          if (next.phase === 'lost') {
+            return `${actor}把 ${placed.value} 放入引擎，着陆速度 ${next.lastSpeed} 超过了有效刹车阈值 ${effBrake}！`;
+          }
+          return `${actor}把 ${placed.value}${coffeeNote} 放入引擎，最终着陆速度 ${next.lastSpeed} ≤ 刹车阈值 ${effBrake}，制动受控！`;
+        }
+        const adv = next.lastAdvance ?? 0;
+        const remain = Math.max(0, next.approachTraffic.length - 1 - next.approachPos);
+        if (next.phase === 'lost') {
+          return `${actor}把 ${placed.value} 放入引擎（总推力 ${next.lastSpeed}），${next.endReasonZh ?? '触发险情！'}`;
+        }
+        return `${actor}把 ${placed.value}${coffeeNote} 放入引擎，合计推力 ${next.lastSpeed} 让客机前进 ${adv} 格（距跑道还剩 ${remain} 格）！`;
+      }
+      return `${actor}先把 ${placed.value}${coffeeNote} 放入引擎槽，等你配合决定本轮总推力。`;
+    }
+
+    if (
+      addedEntry === 'radio_pilot' ||
+      addedEntry === 'radio_copilot_1' ||
+      addedEntry === 'radio_copilot_2'
+    ) {
+      const prevSum = prev.approachTraffic.reduce((a, b) => a + b, 0);
+      const nextSum = next.approachTraffic.reduce((a, b) => a + b, 0);
+      if (nextSum < prevSum) {
+        const dist = placed.value - 1;
+        return `${actor}用无线电（点数 ${placed.value}${coffeeNote}）清除了${dist === 0 ? '当前格' : `前方第 ${dist} 格`}的 1 架飞机，为你扫清航道！`;
+      }
+      return `${actor}将点数 ${placed.value} 放入无线电槽消化（对应格无飞机）。`;
+    }
+
+    if (
+      addedEntry === 'gear_1' ||
+      addedEntry === 'gear_2' ||
+      addedEntry === 'gear_3'
+    ) {
+      const done = next.gears.filter(Boolean).length;
+      return `${actor}用点数 ${placed.value}${coffeeNote} 展开了起落架（${done}/3），蓝色气动线提升至 ${next.blueAero}！`;
+    }
+
+    if (
+      addedEntry === 'flap_1' ||
+      addedEntry === 'flap_2' ||
+      addedEntry === 'flap_3' ||
+      addedEntry === 'flap_4'
+    ) {
+      const done = next.flaps.filter(Boolean).length;
+      return `${actor}用点数 ${placed.value}${coffeeNote} 展开了第 ${done}/4 级襟翼，橙色气动线提升至 ${next.orangeAero}！`;
+    }
+
+    if (
+      addedEntry === 'brake_1' ||
+      addedEntry === 'brake_2' ||
+      addedEntry === 'brake_3'
+    ) {
+      return `${actor}用点数 ${placed.value}${coffeeNote} 激活了刹车系统，刹停阈值提升至 ${next.brakeThreshold}！`;
+    }
+
+    if (
+      addedEntry === 'coffee_1' ||
+      addedEntry === 'coffee_2' ||
+      addedEntry === 'coffee_3'
+    ) {
+      if (next.coffeeTokens > prev.coffeeTokens) {
+        return `${actor}泡了一杯咖啡（当前 ${next.coffeeTokens}/3 杯），随时可用来把骰子 ±1 调点！`;
+      }
+      return `${actor}把点数 ${placed.value} 放入咖啡槽消化（咖啡已满 3/3 杯）。`;
+    }
+  }
+
+  // Handle round-ending 8th die placement (where next.slots resets to {} for the new round)
+  if (next.logs.length > prev.logs.length) {
+    const newLogs = next.logs.slice(prev.logs.length);
+    const actionLog = newLogs.find((l) => l.type === 'action');
+    if (next.round > prev.round) {
+      const base = actionLog
+        ? actionLog.messageZh.replace(/。$/, '')
+        : `${actor}完成了本回合最后一步操作`;
+      return `${base}；本回合结束，客机顺利下降至 ${next.altitude}ft！`;
+    }
+    if (next.phase === 'won' && next.endReasonZh) {
+      return `${actor}完成最后一步操作：${next.endReasonZh}`;
+    }
+    if (next.phase === 'lost' && next.endReasonZh) {
+      return `${actor}操作后触发险情：${next.endReasonZh}`;
+    }
+    if (actionLog) {
+      return actionLog.messageZh;
+    }
+  }
+
+  return null;
 }

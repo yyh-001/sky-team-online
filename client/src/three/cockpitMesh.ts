@@ -47,6 +47,13 @@ interface CoffeeMugRig {
   targetScale: number;
 }
 
+const CORNER_SIGNS: ReadonlyArray<readonly [number, number]> = [
+  [-1, -1],
+  [1, -1],
+  [-1, 1],
+  [1, 1],
+];
+
 export class CockpitMesh {
   public readonly root = new THREE.Group();
   public readonly consoleDeck = new THREE.Group();
@@ -107,6 +114,15 @@ export class CockpitMesh {
   private readonly rightSidestick = new THREE.Group();
   private warningActive = false;
   private hoveredSlotId: SlotId | null = null;
+  private recommendedSlotId: SlotId | null = null;
+
+  // Single pooled 3D tutorial spotlight beacon (outer emerald frame + 4 corner chevrons + hovering pointer)
+  private readonly tutorialBeaconGroup = new THREE.Group();
+  private readonly tutorialFrameMesh: THREE.Mesh;
+  private readonly tutorialFrameMat: THREE.MeshStandardMaterial;
+  private readonly tutorialCornerChevrons: THREE.Group[] = [];
+  private readonly tutorialPointerMesh: THREE.Mesh;
+  private readonly tutorialPointerMat: THREE.MeshStandardMaterial;
 
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
@@ -263,6 +279,81 @@ export class CockpitMesh {
       })
     );
     this.buildDiceTrays(darkFrameMat, trimAlloyMat, leatherMat);
+
+    // Pooled 3D Tutorial Target Beacon (added AFTER enableShadowGroup so it casts 0 shadows!)
+    this.tutorialFrameMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#34d399',
+        emissive: '#10b981',
+        emissiveIntensity: 2.8,
+        roughness: 0.2,
+        transparent: true,
+        opacity: 0.92,
+        side: THREE.DoubleSide,
+      })
+    );
+    const outerShape = new THREE.Shape();
+    const bo = 0.168;
+    const bi = 0.146;
+    outerShape.moveTo(-bo, -bo);
+    outerShape.lineTo(bo, -bo);
+    outerShape.lineTo(bo, bo);
+    outerShape.lineTo(-bo, bo);
+    outerShape.closePath();
+    const outerHole = new THREE.Path();
+    outerHole.moveTo(-bi, -bi);
+    outerHole.lineTo(bi, -bi);
+    outerHole.lineTo(bi, bi);
+    outerHole.lineTo(-bi, bi);
+    outerHole.closePath();
+    outerShape.holes.push(outerHole);
+
+    this.tutorialFrameMesh = new THREE.Mesh(
+      this.trackGeo(new THREE.ShapeGeometry(outerShape)),
+      this.tutorialFrameMat
+    );
+    this.tutorialFrameMesh.rotation.x = -Math.PI / 2;
+    this.tutorialFrameMesh.position.y = 0.028;
+    this.tutorialBeaconGroup.add(this.tutorialFrameMesh);
+
+    // 4 sculpted glowing emerald corner L-chevrons breathing gently around the target socket
+    const armHGeo = this.trackGeo(new THREE.BoxGeometry(0.055, 0.012, 0.014));
+    const armVGeo = this.trackGeo(new THREE.BoxGeometry(0.014, 0.012, 0.055));
+    const cornerSigns: Array<[number, number]> = [
+      [-1, -1],
+      [1, -1],
+      [-1, 1],
+      [1, 1],
+    ];
+    for (const [sx, sz] of cornerSigns) {
+      const corner = new THREE.Group();
+      const hArm = new THREE.Mesh(armHGeo, this.tutorialFrameMat);
+      hArm.position.set(-sx * 0.021, 0, 0);
+      const vArm = new THREE.Mesh(armVGeo, this.tutorialFrameMat);
+      vArm.position.set(0, 0, -sz * 0.021);
+      corner.add(hArm, vArm);
+      corner.position.set(sx * 0.175, 0.036, sz * 0.175);
+      this.tutorialCornerChevrons.push(corner);
+      this.tutorialBeaconGroup.add(corner);
+    }
+
+    // Hovering emerald-gold beacon chevron floating cleanly above the target socket
+    this.tutorialPointerMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#6ee7b7',
+        emissive: '#34d399',
+        emissiveIntensity: 2.5,
+        roughness: 0.2,
+      })
+    );
+    this.tutorialPointerMesh = new THREE.Mesh(
+      this.trackGeo(new THREE.ConeGeometry(0.042, 0.078, 4)),
+      this.tutorialPointerMat
+    );
+    this.tutorialPointerMesh.rotation.x = Math.PI;
+    this.tutorialPointerMesh.position.set(0, 0.22, 0);
+    this.tutorialBeaconGroup.add(this.tutorialPointerMesh);
+    this.tutorialBeaconGroup.visible = false;
 
     // Enable grounded contact shadows on console deck, controls, levers, mugs, and dice trays
     const enableShadowGroup = (group: THREE.Object3D) => {
@@ -1578,10 +1669,28 @@ export class CockpitMesh {
   public syncState(
     state: ClientGameState | null,
     scenario: AirportScenario,
-    legalSlots: SlotId[]
+    legalSlots: SlotId[],
+    recommendedSlotId: SlotId | null = null
   ): void {
     const legalSet = new Set<SlotId>(legalSlots);
     const isPlaying = Boolean(state && state.phase !== 'lobby');
+
+    // Attach pooled emerald tutorial spotlight beacon directly onto the target slot's socketGroup
+    const nextRec = isPlaying && recommendedSlotId && this.slotVisuals.has(recommendedSlotId) ? recommendedSlotId : null;
+    if (nextRec !== this.recommendedSlotId) {
+      this.recommendedSlotId = nextRec;
+      if (nextRec) {
+        const targetVisual = this.slotVisuals.get(nextRec);
+        if (targetVisual) {
+          targetVisual.socketGroup.add(this.tutorialBeaconGroup);
+          this.tutorialBeaconGroup.position.set(0, 0, 0);
+          this.tutorialBeaconGroup.visible = true;
+        }
+      } else {
+        this.tutorialBeaconGroup.visible = false;
+        this.tutorialBeaconGroup.parent?.remove(this.tutorialBeaconGroup);
+      }
+    }
 
     // 1. Attitude sphere bank target (+axis rolls horizon counter-clockwise around console normal +Y)
     const axis = isPlaying && state ? state.axis : 0;
@@ -1795,11 +1904,36 @@ export class CockpitMesh {
       this.rerollCapMat.color.set('#57534e');
     }
 
-    // 7. Interactive Slot Highlight Rings (HDR legal pulse + hover surge)
+    // 7. Interactive Slot Highlight Rings (Tutorial emerald spotlight + HDR legal pulse + hover surge)
     const fastPulse = 0.55 + 0.45 * Math.sin(elapsed * 5.6);
+    if (this.tutorialBeaconGroup.visible) {
+      const bPulse = 0.5 + 0.5 * Math.sin(elapsed * 5.2);
+      this.tutorialFrameMat.emissiveIntensity = 2.2 + bPulse * 1.6;
+      this.tutorialFrameMat.opacity = 0.65 + bPulse * 0.32;
+      this.tutorialFrameMesh.scale.setScalar(1.0 + bPulse * 0.08);
+      const offset = 0.168 + bPulse * 0.022;
+      for (let i = 0; i < this.tutorialCornerChevrons.length; i++) {
+        const [sx, sz] = CORNER_SIGNS[i];
+        this.tutorialCornerChevrons[i].position.set(sx * offset, 0.036, sz * offset);
+      }
+      this.tutorialPointerMesh.position.y = 0.22 + Math.sin(elapsed * 5.2) * 0.028;
+      this.tutorialPointerMesh.rotation.y = elapsed * 2.0;
+      this.tutorialPointerMat.emissiveIntensity = 2.0 + bPulse * 1.4;
+    }
+
     for (const [slotId, vis] of this.slotVisuals) {
       const isHovered = this.hoveredSlotId === slotId;
-      if (vis.isLegal) {
+      const isRecommended = this.recommendedSlotId === slotId;
+      if (isRecommended) {
+        const hoverBoost = isHovered ? 1.4 : 0.0;
+        vis.ringMat.color.set(isHovered ? '#ecfdf5' : '#34d399');
+        vis.ringMat.emissive.set('#10b981');
+        vis.ringMat.emissiveIntensity = 2.2 + fastPulse * 1.4 + hoverBoost;
+        vis.ringMat.opacity = 0.96;
+        const targetSc = isHovered ? 1.15 : 1.05 + fastPulse * 0.07;
+        vis.ringMesh.scale.setScalar(THREE.MathUtils.lerp(vis.ringMesh.scale.x, targetSc, smooth));
+        vis.ringMesh.position.y = isHovered ? 0.034 : 0.026;
+      } else if (vis.isLegal) {
         const hoverBoost = isHovered ? 1.8 : 0.0;
         vis.ringMat.color.set(isHovered ? '#ffffff' : '#4ade80').lerp(vis.accentColor, isHovered ? 0.2 : 0.4);
         vis.ringMat.emissive.set(isHovered ? '#fef08a' : '#22c55e').lerp(vis.accentColor, isHovered ? 0.15 : 0.35);

@@ -20,6 +20,8 @@ interface CockpitViewportProps {
   selectedDieId: string | null;
   coffeeDelta: number;
   legalSlots: SlotId[];
+  recommendedDieId?: string | null;
+  recommendedSlotId?: SlotId | null;
   cameraPreset: CameraPreset;
   qualityPreset: QualityPreset | null;
   lastSoundCue: SoundCueEvent | null;
@@ -36,6 +38,8 @@ const CockpitViewportInner: React.FC<CockpitViewportProps> = ({
   selectedDieId,
   coffeeDelta,
   legalSlots,
+  recommendedDieId = null,
+  recommendedSlotId = null,
   cameraPreset,
   qualityPreset,
   lastSoundCue,
@@ -106,8 +110,18 @@ const CockpitViewportInner: React.FC<CockpitViewportProps> = ({
       selectedDieId,
       coffeeDelta,
       legalSlots,
+      recommendedDieId,
+      recommendedSlotId,
     });
-  }, [gameState, previewScenarioId, selectedDieId, coffeeDelta, legalSlots]);
+  }, [
+    gameState,
+    previewScenarioId,
+    selectedDieId,
+    coffeeDelta,
+    legalSlots,
+    recommendedDieId,
+    recommendedSlotId,
+  ]);
 
   // Update camera preset
   useEffect(() => {

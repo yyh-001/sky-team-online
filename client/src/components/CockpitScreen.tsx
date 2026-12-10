@@ -7,13 +7,17 @@ import {
   Bot,
   Camera,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Circle,
+  ClipboardCheck,
   Coffee,
   Copy,
   Dices,
   Flame,
   Gauge,
+  GraduationCap,
   Lock,
   LogOut,
   MessageSquare,
@@ -30,6 +34,7 @@ import {
   Volume2,
   VolumeX,
   Wind,
+  X,
 } from 'lucide-react';
 import { getScenarioById } from '../../../shared/airports';
 import {
@@ -37,12 +42,20 @@ import {
   getMandatorySlotsForRole,
   SLOT_DEFINITIONS,
 } from '../../../shared/engine';
-import type { ClientGameState, LegalPlacement, Role, SlotId } from '../../../shared/types';
+import type {
+  ClientGameState,
+  LandingChecklistItem,
+  LegalPlacement,
+  Role,
+  SlotId,
+  TutorialRecommendation,
+} from '../../../shared/types';
 import type { CameraPreset, HoverSlotInfo, QualityPreset } from '../three/CockpitScene';
 import type { PerfInfo } from './CockpitViewport';
 import { DiceIcon } from './DiceIcon';
 import { FlightStrip } from './FlightStrip';
 import { DebriefModal, RerollModal } from './Modals';
+import { TutorialCoach, type TutorialConceptId } from './TutorialCoach';
 
 interface CockpitScreenProps {
   state: ClientGameState;
@@ -53,11 +66,18 @@ interface CockpitScreenProps {
   cameraPreset: CameraPreset;
   qualityPreset: QualityPreset;
   perfInfo: PerfInfo | null;
+  tutorialActive: boolean;
+  tutorialRecommendation: TutorialRecommendation | null;
+  landingChecklist: LandingChecklistItem[];
+  partnerNarration: string | null;
+  learnedConcepts: Set<TutorialConceptId>;
   muted: boolean;
   onSelectDie: (dieId: string) => void;
+  onApplyRecommendation: (dieId: string, coffeeDelta: number) => void;
   onAdjustCoffee: (step: -1 | 1) => void;
   onChangeCameraPreset: (preset: CameraPreset) => void;
   onChangeQualityPreset: (preset: QualityPreset) => void;
+  onToggleTutorial: () => void;
   onToggleMute: () => void;
   onOpenRules: () => void;
   onSendChat: (text: string) => void;
@@ -179,11 +199,18 @@ export const CockpitScreen: React.FC<CockpitScreenProps> = ({
   cameraPreset,
   qualityPreset,
   perfInfo,
+  tutorialActive,
+  tutorialRecommendation,
+  landingChecklist,
+  partnerNarration,
+  learnedConcepts,
   muted,
   onSelectDie,
+  onApplyRecommendation,
   onAdjustCoffee,
   onChangeCameraPreset,
   onChangeQualityPreset,
+  onToggleTutorial,
   onToggleMute,
   onOpenRules,
   onSendChat,
@@ -202,6 +229,7 @@ export const CockpitScreen: React.FC<CockpitScreenProps> = ({
   const [drawerOpen, setDrawerOpen] = useState<boolean>(state.phase === 'strategy');
   const [drawerTab, setDrawerTab] = useState<'comms' | 'logs'>('comms');
   const [showRadarPopover, setShowRadarPopover] = useState(false);
+  const [showChecklistPopover, setShowChecklistPopover] = useState(false);
 
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const logEndRef = useRef<HTMLDivElement | null>(null);
@@ -272,6 +300,8 @@ export const CockpitScreen: React.FC<CockpitScreenProps> = ({
   const myReady = state.readyForRoll[yourRole];
   const partnerRemainingCount = partnerDice.filter((d) => !d.used).length;
   const latestLog = state.logs[state.logs.length - 1];
+  const checklistDoneCount = landingChecklist.filter((item) => item.done).length;
+  const hasUrgentChecklist = landingChecklist.some((item) => item.urgent && !item.done);
 
   const handleCopyInvite = async () => {
     const url = `${window.location.origin}${window.location.pathname}?room=${state.roomCode}`;
@@ -496,6 +526,37 @@ export const CockpitScreen: React.FC<CockpitScreenProps> = ({
 
           <button
             type="button"
+            className={`btn btn-xs ${
+              showChecklistPopover
+                ? 'btn-tutor-active'
+                : hasUrgentChecklist
+                  ? 'btn-danger'
+                  : 'btn-ghost'
+            }`}
+            onClick={() => setShowChecklistPopover((v) => !v)}
+            title="查看 6 项安全降落清单"
+            data-testid="checklist-toggle-btn"
+          >
+            <ClipboardCheck size={12} />
+            <span className="mono">
+              清单 {checklistDoneCount}/{landingChecklist.length}
+            </span>
+          </button>
+
+          {state.aiEnabled && (
+            <button
+              type="button"
+              className={`btn btn-xs ${tutorialActive ? 'btn-tutor-active' : 'btn-ghost'}`}
+              onClick={onToggleTutorial}
+              title={tutorialActive ? '关闭机长带飞教学' : '开启机长带飞教学'}
+              data-testid="tutorial-toggle-btn"
+            >
+              <GraduationCap size={13} /> 教官
+            </button>
+          )}
+
+          <button
+            type="button"
             className="btn btn-xs btn-ghost"
             onClick={onToggleMute}
             title={muted ? '开启驾驶舱音效' : '静音'}
@@ -531,6 +592,69 @@ export const CockpitScreen: React.FC<CockpitScreenProps> = ({
             projectedAdvance={hoveredLegal?.projectedAdvance}
           />
         </div>
+      )}
+
+      {/* Optional On-Demand 6-Item Safe Landing Checklist Popover (works in both Solo & 2P Online!) */}
+      {showChecklistPopover && (
+        <div
+          className="checklist-popover-anchor"
+          data-testid="landing-checklist-popover"
+        >
+          <div className="checklist-panel">
+            <div className="coach-head">
+              <span className="coach-title-tag">
+                <ClipboardCheck size={14} /> 安全降落 6 项清单 ({checklistDoneCount}/
+                {landingChecklist.length})
+              </span>
+              <button
+                type="button"
+                className="btn btn-xs btn-ghost"
+                style={{ padding: '2px 5px' }}
+                onClick={() => setShowChecklistPopover(false)}
+              >
+                <X size={12} />
+              </button>
+            </div>
+            <div className="checklist-grid">
+              {landingChecklist.map((item) => (
+                <div
+                  key={item.id}
+                  className={`checklist-item ${
+                    item.done ? 'done' : item.urgent ? 'urgent' : ''
+                  }`}
+                >
+                  {item.done ? (
+                    <CheckCircle2 size={13} color="#2dd473" style={{ flexShrink: 0, marginTop: 1 }} />
+                  ) : item.urgent ? (
+                    <AlertTriangle size={13} color="#ff5a40" style={{ flexShrink: 0, marginTop: 1 }} />
+                  ) : (
+                    <Circle size={12} color="var(--bone-dim)" style={{ flexShrink: 0, marginTop: 2 }} />
+                  )}
+                  <div style={{ minWidth: 0 }}>
+                    <div className="checklist-item-title">{item.labelZh}</div>
+                    <div className="checklist-item-detail">{item.detailZh}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Interactive Flight School Instructor Coach (Solo AI Tutorial Mode) */}
+      {tutorialActive && (
+        <TutorialCoach
+          state={state}
+          yourRole={yourRole}
+          recommendation={tutorialRecommendation}
+          checklist={landingChecklist}
+          partnerNarration={partnerNarration}
+          learnedConcepts={learnedConcepts}
+          selectedDieId={selectedDie?.id ?? null}
+          coffeeDelta={coffeeDelta}
+          onApplyRecommendation={onApplyRecommendation}
+          onDismissTutorial={onToggleTutorial}
+        />
       )}
 
       {/* 2. FLOATING 3D HOVER TOOLTIP */}
@@ -668,9 +792,13 @@ export const CockpitScreen: React.FC<CockpitScreenProps> = ({
                   {myDice.map((die) => {
                     const isSel = selectedDie?.id === die.id;
                     const displayVal = isSel ? die.value + coffeeDelta : die.value;
-                    return (
+                    const isRecommended =
+                      tutorialActive &&
+                      tutorialRecommendation?.dieId === die.id &&
+                      !isSel &&
+                      !die.used;
+                    const icon = (
                       <DiceIcon
-                        key={die.id}
                         value={displayVal}
                         role={yourRole}
                         size="sm"
@@ -687,6 +815,13 @@ export const CockpitScreen: React.FC<CockpitScreenProps> = ({
                               : '等待搭档行动'
                         }
                       />
+                    );
+                    return isRecommended ? (
+                      <span key={die.id} className="tutorial-rec-die-ring">
+                        {icon}
+                      </span>
+                    ) : (
+                      <React.Fragment key={die.id}>{icon}</React.Fragment>
                     );
                   })}
                 </div>
@@ -818,7 +953,9 @@ export const CockpitScreen: React.FC<CockpitScreenProps> = ({
                       </span>
                       <button
                         type="button"
-                        className={`btn btn-xs ${myReady ? 'btn-ghost' : 'btn-emerald'}`}
+                        className={`btn btn-xs ${myReady ? 'btn-ghost' : 'btn-emerald'} ${
+                          tutorialActive && !myReady ? 'ready-highlight-pulse' : ''
+                        }`}
                         disabled={myReady}
                         onClick={onReadyRoll}
                         data-testid="ready-roll-btn"
@@ -944,7 +1081,9 @@ export const CockpitScreen: React.FC<CockpitScreenProps> = ({
               {state.phase === 'strategy' && (
                 <button
                   type="button"
-                  className={`btn btn-xs ${myReady ? 'btn-ghost' : 'btn-emerald'}`}
+                  className={`btn btn-xs ${myReady ? 'btn-ghost' : 'btn-emerald'} ${
+                    tutorialActive && !myReady ? 'ready-highlight-pulse' : ''
+                  }`}
                   disabled={myReady}
                   onClick={onReadyRoll}
                   data-testid="ready-roll-btn"
