@@ -241,9 +241,10 @@ export class CockpitScene {
   }
 
   private getMaxDprForQuality(preset: QualityPreset): number {
-    if (preset === 'fast') return 1.0;
-    if (preset === 'high') return 1.5;
-    return 1.25;
+    // Keep HiDPI sharpness crisp across ALL quality tiers so avionics displays & sloped text NEVER blur!
+    if (preset === 'fast') return 1.5;
+    if (preset === 'high') return 2.0;
+    return 1.75;
   }
 
   private shouldUseComposer(preset: QualityPreset): boolean {
@@ -303,8 +304,8 @@ export class CockpitScene {
     camera.lookAt(this.camTarget);
     this.camera = camera;
 
-    // Textures & Subsystems
-    const maxAniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+    // Textures & Subsystems (16x anisotropic filtering keeps 40-deg sloped cockpit labels & MIP displays razor-sharp!)
+    const maxAniso = Math.min(16, renderer.capabilities.getMaxAnisotropy());
     this.textures = new CockpitTextureBank(maxAniso);
     this.world = new WorldEnvironment(this.textures);
     this.cockpit = new CockpitMesh(this.textures);
@@ -321,10 +322,15 @@ export class CockpitScene {
     // Dramatic Raking Sunlight & Restrained Cabin Fill Lighting Rig
     this.setupLighting(scene);
 
-    // PMREM Sky IBL Generator (captures real procedural sky reflections for PBR metals/glass/dice)
+    // PMREM Sky IBL Generator (captures real photographic panoramic sky reflections for PBR metals/aircraft/glass/dice)
     try {
       this.pmremGenerator = new THREE.PMREMGenerator(renderer);
       this.pmremGenerator.compileEquirectangularShader();
+      this.textures.onSkyPanoramaLoaded(() => {
+        if (!this.disposed) {
+          this.refreshSkyIBL(this.activeScenarioId || DEFAULT_SCENARIO_ID, true);
+        }
+      });
     } catch {
       this.pmremGenerator = null;
     }
@@ -513,9 +519,9 @@ export class CockpitScene {
     }
   }
 
-  private refreshSkyIBL(scenarioId: string): void {
+  private refreshSkyIBL(scenarioId: string, force = false): void {
     if (!this.scene || !this.world || !this.pmremGenerator) return;
-    if (this.activeScenarioId === scenarioId && this.envRT) return;
+    if (!force && this.activeScenarioId === scenarioId && this.envRT) return;
     this.activeScenarioId = scenarioId;
 
     try {
@@ -642,10 +648,10 @@ export class CockpitScene {
           this.desiredCamTarget.set(0, 0.24, -0.78);
           this.desiredFov = 47;
         } else {
-          // Clean 3-tier non-overlapping panoramic framing: windshield + 5 MIP screens + coplanar 3 consoles + dice tray + seated Partner!
-          this.desiredCamPos.set(roleBias, 1.8, 3.08);
-          this.desiredCamTarget.set(roleBias * 0.18, 0.52, -1.46);
-          this.desiredFov = 49;
+          // Tighter crisp 3-tier cockpit framing (~18% more pixels on MIP screens & console labels + clean seated Partner on side!)
+          this.desiredCamPos.set(roleBias, 1.76, 3.04);
+          this.desiredCamTarget.set(roleBias * 0.14, 0.54, -1.52);
+          this.desiredFov = 48;
         }
         break;
     }

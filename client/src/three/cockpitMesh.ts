@@ -765,6 +765,26 @@ export class CockpitMesh {
       screen.position.z = 0.025;
       group.add(screen);
 
+      // Subtle anti-reflective specular avionics glass overlay catching sky IBL sheen (zero transmission double-render!)
+      const glassOverlay = new THREE.Mesh(
+        this.trackGeo(new THREE.PlaneGeometry(width, height)),
+        this.trackMat(
+          new THREE.MeshPhysicalMaterial({
+            color: '#0b192c',
+            transparent: true,
+            opacity: 0.13,
+            roughness: 0.06,
+            metalness: 0.28,
+            clearcoat: 1.0,
+            clearcoatRoughness: 0.05,
+            envMapIntensity: 1.45,
+            depthWrite: false,
+          })
+        )
+      );
+      glassOverlay.position.z = 0.0285;
+      group.add(glassOverlay);
+
       group.position.set(x, y, z);
       group.rotation.x = -0.08;
       group.rotation.y = rotY;

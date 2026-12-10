@@ -127,11 +127,27 @@ export class CockpitTextureBank {
   public readonly skylineFacadeMap: THREE.CanvasTexture;
   public readonly airportConcreteMap: THREE.CanvasTexture;
   public readonly creviceAoMap: THREE.CanvasTexture;
+  public readonly apronAlphaMap: THREE.CanvasTexture;
+
+  // Photorealistic exterior panoramas, aerial satellite maps & aerospace riveted aluminum skin
+  public readonly skyDuskPanoramaMap: THREE.CanvasTexture;
+  public readonly skyAuroraPanoramaMap: THREE.CanvasTexture;
+  public readonly aerialCityDuskMap: THREE.CanvasTexture;
+  public readonly aerialAlpineDuskMap: THREE.CanvasTexture;
+  public readonly aircraftSkinMap: THREE.CanvasTexture;
+  public readonly aircraftSkinBump: THREE.CanvasTexture;
+  public readonly aircraftSkinRoughness: THREE.CanvasTexture;
+
+  public skyDuskLoaded = false;
+  public skyAuroraLoaded = false;
+  public aircraftSkinImage: HTMLImageElement | null = null;
+
+  private readonly skyLoadedListeners: Array<() => void> = [];
+  private readonly skinLoadedListeners: Array<(img: HTMLImageElement) => void> = [];
 
   private disposed = false;
 
   private readonly diceFaceCache = new Map<string, THREE.CanvasTexture>();
-  private readonly terrainCache = new Map<string, THREE.CanvasTexture>();
 
   // Dynamic glass avionics canvases
   public readonly pfdTexture: THREE.CanvasTexture;
@@ -148,8 +164,8 @@ export class CockpitTextureBank {
 
   private lastAvionicsKey = '';
 
-  constructor(maxAnisotropy = 4) {
-    this.maxAnisotropy = Math.min(8, Math.max(1, maxAnisotropy));
+  constructor(maxAnisotropy = 16) {
+    this.maxAnisotropy = Math.min(16, Math.max(1, maxAnisotropy));
 
     const brushed = this.createBrushedMetalTextures();
     this.brushedMetalMap = brushed.map;
@@ -177,17 +193,29 @@ export class CockpitTextureBank {
     this.skylineFacadeMap = this.createSkylineFacadeTexture();
     this.airportConcreteMap = this.createAirportConcreteTexture();
     this.creviceAoMap = this.createCreviceAoTexture();
+    this.apronAlphaMap = this.createApronAlphaTexture();
+
+    this.skyDuskPanoramaMap = this.createSkyPanoramaFallback(false);
+    this.skyAuroraPanoramaMap = this.createSkyPanoramaFallback(true);
+    this.aerialCityDuskMap = this.createAerialTerrainFallback(false);
+    this.aerialAlpineDuskMap = this.createAerialTerrainFallback(true);
+
+    const skin = this.createProceduralSurfaceFallback('#dde4ec', 0.34, 8842, 2, 2);
+    this.aircraftSkinMap = skin.map;
+    this.aircraftSkinBump = skin.bump;
+    this.aircraftSkinRoughness = skin.roughness;
 
     // Seamlessly upgrade procedural fallbacks with Nano Banana 3 PBR albedo maps + luminance-derived bump/roughness
     this.loadNanoPBRTextures();
 
-    [this.pfdCanvas, this.pfdCtx] = makeCanvas(512, 256);
+    // Hi-DPI 2x Retina backing canvases (1024x512) for razor-sharp PFD, ND Radar & ECAM avionics screens!
+    [this.pfdCanvas, this.pfdCtx] = makeCanvas(1024, 512);
     this.pfdTexture = this.registerTexture(new THREE.CanvasTexture(this.pfdCanvas), true);
 
-    [this.radarCanvas, this.radarCtx] = makeCanvas(512, 256);
+    [this.radarCanvas, this.radarCtx] = makeCanvas(1024, 512);
     this.radarTexture = this.registerTexture(new THREE.CanvasTexture(this.radarCanvas), true);
 
-    [this.ecamCanvas, this.ecamCtx] = makeCanvas(512, 256);
+    [this.ecamCanvas, this.ecamCtx] = makeCanvas(1024, 512);
     this.ecamTexture = this.registerTexture(new THREE.CanvasTexture(this.ecamCanvas), true);
   }
 
@@ -196,6 +224,9 @@ export class CockpitTextureBank {
       tex.colorSpace = THREE.SRGBColorSpace;
     }
     tex.anisotropy = this.maxAnisotropy;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.generateMipmaps = true;
     tex.needsUpdate = true;
     this.textures.push(tex);
     return tex;
@@ -542,6 +573,20 @@ export class CockpitTextureBank {
     return { map, bump, roughness };
   }
 
+  /**
+   * Safely upgrades a texture's backing image to a new resolution on WebGL2.
+   * Disposes the previous immutable `gl.texStorage2D` GPU allocation first while
+   * keeping the exact same `THREE.Texture` JS reference bound across all materials/uniforms!
+   */
+  private upgradeTextureImage(
+    tex: THREE.CanvasTexture,
+    img: HTMLImageElement | HTMLCanvasElement
+  ): void {
+    tex.dispose();
+    (tex as unknown as { image: HTMLImageElement | HTMLCanvasElement }).image = img;
+    tex.needsUpdate = true;
+  }
+
   private loadNanoPBRTextures(): void {
     const loader = new THREE.ImageLoader();
     loader.setCrossOrigin('anonymous');
@@ -586,9 +631,8 @@ export class CockpitTextureBank {
         url,
         (img) => {
           if (this.disposed) return;
-          // Bind browser-decoded full-res albedo image directly (ZERO 1024x1024 CPU pixel copy!)
-          (albedoTex as unknown as { image: HTMLImageElement }).image = img;
-          albedoTex.needsUpdate = true;
+          // Dispose old fallback WebGL2 texStorage2D & bind full-res decoded albedo image directly
+          this.upgradeTextureImage(albedoTex, img);
 
           // Derive bump & roughness maps at fast 256x256 (16x fewer pixels, <2ms!) on its own rAF slice
           enqueueWork(() => {
@@ -633,10 +677,8 @@ export class CockpitTextureBank {
             bCtx.putImageData(bData, 0, 0);
             rCtx.putImageData(rData, 0, 0);
 
-            bumpTex.image = bumpC;
-            bumpTex.needsUpdate = true;
-            roughTex.image = roughC;
-            roughTex.needsUpdate = true;
+            this.upgradeTextureImage(bumpTex, bumpC);
+            this.upgradeTextureImage(roughTex, roughC);
           });
         },
         undefined,
@@ -689,8 +731,7 @@ export class CockpitTextureBank {
           ctx.drawImage(img, 0, 0, w, w);
           ctx.drawImage(img, 0, w, w, w);
           this.drawRunwayMarkings(ctx, w, h, false);
-          this.runwayMap.image = canvas;
-          this.runwayMap.needsUpdate = true;
+          this.upgradeTextureImage(this.runwayMap, canvas);
 
           // Lightweight 256x512 tarmac bump derivation (4x fewer pixels)
           const bw = 256;
@@ -709,8 +750,7 @@ export class CockpitTextureBank {
             px[i + 3] = 255;
           }
           bCtx.putImageData(src, 0, 0);
-          this.runwayBump.image = bumpC;
-          this.runwayBump.needsUpdate = true;
+          this.upgradeTextureImage(this.runwayBump, bumpC);
         });
       },
       undefined,
@@ -725,8 +765,7 @@ export class CockpitTextureBank {
         url,
         (img) => {
           if (this.disposed) return;
-          (targetTex as unknown as { image: HTMLImageElement }).image = img;
-          targetTex.needsUpdate = true;
+          this.upgradeTextureImage(targetTex, img);
         },
         undefined,
         () => {
@@ -736,6 +775,69 @@ export class CockpitTextureBank {
     };
     loadDirectAlbedo(`${baseUrl}textures/city-facade.png`, this.skylineFacadeMap);
     loadDirectAlbedo(`${baseUrl}textures/airport-concrete.png`, this.airportConcreteMap);
+    loadDirectAlbedo(`${baseUrl}textures/aerial-city-dusk.jpg`, this.aerialCityDuskMap);
+    loadDirectAlbedo(`${baseUrl}textures/aerial-alpine-dusk.jpg`, this.aerialAlpineDuskMap);
+
+    // Photographic 360-degree twilight & arctic aurora sky panoramas (dispose old WebGL2 storage BEFORE triggering PMREM IBL refresh!)
+    const loadSkyPanorama = (
+      url: string,
+      targetTex: THREE.CanvasTexture,
+      kind: 'dusk' | 'aurora'
+    ) => {
+      loader.load(
+        url,
+        (img) => {
+          if (this.disposed) return;
+          this.upgradeTextureImage(targetTex, img);
+          if (kind === 'dusk') this.skyDuskLoaded = true;
+          else this.skyAuroraLoaded = true;
+          for (const cb of this.skyLoadedListeners) cb();
+        },
+        undefined,
+        () => {
+          // Keep smooth procedural sky gradient fallback silently
+        }
+      );
+    };
+    loadSkyPanorama(`${baseUrl}textures/sky-dusk-panorama.jpg`, this.skyDuskPanoramaMap, 'dusk');
+    loadSkyPanorama(`${baseUrl}textures/sky-aurora-panorama.jpg`, this.skyAuroraPanoramaMap, 'aurora');
+
+    // Riveted aerospace aluminum skin for 3rd-person commercial airliner (albedo + derived bump/roughness + fuselage composite!)
+    applySurface(
+      `${baseUrl}textures/aircraft-skin.jpg`,
+      this.aircraftSkinMap,
+      this.aircraftSkinBump,
+      this.aircraftSkinRoughness,
+      0.24,
+      0.52,
+      true
+    );
+    loader.load(
+      `${baseUrl}textures/aircraft-skin.jpg`,
+      (img) => {
+        if (this.disposed) return;
+        this.aircraftSkinImage = img;
+        for (const cb of this.skinLoadedListeners) cb(img);
+      },
+      undefined,
+      () => {
+        // Keep clean aluminum fallback silently
+      }
+    );
+  }
+
+  public onSkyPanoramaLoaded(cb: () => void): void {
+    this.skyLoadedListeners.push(cb);
+    if (this.skyDuskLoaded || this.skyAuroraLoaded) {
+      cb();
+    }
+  }
+
+  public onAircraftSkinLoaded(cb: (img: HTMLImageElement) => void): void {
+    this.skinLoadedListeners.push(cb);
+    if (this.aircraftSkinImage) {
+      cb(this.aircraftSkinImage);
+    }
   }
 
   private drawRunwayMarkings(
@@ -1036,7 +1138,9 @@ export class CockpitTextureBank {
     width = 512,
     height = 112
   ): THREE.CanvasTexture {
-    const [canvas, ctx] = makeCanvas(width, height);
+    // 2x HiDPI Retina CanvasTexture (1024x224) for razor-sharp sloped console section headers!
+    const [canvas, ctx] = makeCanvas(width * 2, height * 2);
+    ctx.setTransform(2, 0, 0, 2, 0, 0);
 
     // Matte anodized slate backing matching surrounding aerospace metal
     const bg = ctx.createLinearGradient(0, 0, 0, height);
@@ -1047,26 +1151,26 @@ export class CockpitTextureBank {
 
     // Subtle recessed chamfer bezel
     drawRoundedRect(ctx, 3, 3, width - 6, height - 6, 6);
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
     ctx.lineWidth = 2;
     ctx.stroke();
 
     // Restrained machined color tab on left edge
     ctx.fillStyle = accentHex;
-    ctx.globalAlpha = 0.85;
-    ctx.fillRect(14, 20, 6, height - 40);
+    ctx.globalAlpha = 0.9;
+    ctx.fillRect(14, 18, 7, height - 36);
     ctx.globalAlpha = 1.0;
 
-    // Crisp off-white aviation silkscreen stencil text (zero toy neon blur!)
-    ctx.fillStyle = '#e5e8ec';
-    ctx.font = '800 38px "Segoe UI", system-ui, sans-serif';
+    // Crisp high-contrast bone-white aviation silkscreen stencil text
+    ctx.fillStyle = '#f1f5f9';
+    ctx.font = '800 40px "Segoe UI", system-ui, sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(title, 34, subtitle ? height * 0.39 : height * 0.52);
+    ctx.fillText(title, 34, subtitle ? height * 0.38 : height * 0.52);
 
     if (subtitle) {
-      ctx.fillStyle = '#9aa8ba';
-      ctx.font = '700 22px "Consolas", "Segoe UI", monospace';
+      ctx.fillStyle = '#b4c2d4';
+      ctx.font = '700 24px "Consolas", "Segoe UI", monospace';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.fillText(subtitle, 34, height * 0.76);
@@ -1076,7 +1180,7 @@ export class CockpitTextureBank {
   }
 
   /**
-   * Generates a realistic machined recessed die socket well with baked inner AO bevel & crisp silkscreen legend.
+   * Generates a realistic machined recessed die socket well with baked inner AO bevel & crisp 512x512 silkscreen legend.
    */
   public createSocketFloorTexture(
     topLabel: string,
@@ -1085,7 +1189,9 @@ export class CockpitTextureBank {
     mandatory = false
   ): THREE.CanvasTexture {
     const size = 256;
-    const [canvas, ctx] = makeCanvas(size, size);
+    // 2x HiDPI Retina CanvasTexture (512x512) -> ultra-crisp numbers on 40-deg sloped sockets!
+    const [canvas, ctx] = makeCanvas(size * 2, size * 2);
+    ctx.setTransform(2, 0, 0, 2, 0, 0);
 
     // Deep anodized recessed metal cavity with baked inner crevice ambient occlusion
     ctx.fillStyle = '#0c1118';
@@ -1136,20 +1242,20 @@ export class CockpitTextureBank {
     ctx.globalAlpha = 1.0;
 
     // Top stencil micro-label
-    ctx.fillStyle = '#9aa8ba';
-    ctx.font = '700 26px "Consolas", "Segoe UI", sans-serif';
+    ctx.fillStyle = '#b4c2d4';
+    ctx.font = '800 28px "Consolas", "Segoe UI", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(topLabel, size / 2, 56);
+    ctx.fillText(topLabel, size / 2, 54);
 
-    // Center silkscreen requirement value (clean crisp aerospace bone-white — zero toy glow!)
-    ctx.fillStyle = '#e5e9ef';
-    ctx.font = '800 62px "Consolas", "Segoe UI", sans-serif';
+    // Center silkscreen requirement value (razor-sharp bone-white typography!)
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '800 66px "Consolas", "Segoe UI", sans-serif';
     ctx.fillText(centerHint, size / 2, size * 0.56);
 
     if (mandatory) {
-      ctx.fillStyle = '#d97706';
-      ctx.font = '800 21px "Segoe UI", sans-serif';
+      ctx.fillStyle = '#f59e0b';
+      ctx.font = '800 22px "Segoe UI", sans-serif';
       ctx.fillText('REQUIRED · 必放', size / 2, size - 34);
     }
 
@@ -1157,10 +1263,11 @@ export class CockpitTextureBank {
   }
 
   /**
-   * Generates a glowing backlit VHF Radio frequency display texture.
+   * Generates a crisp 2x HiDPI backlit VHF Radio frequency display texture (1024x256).
    */
   public createRadioDisplayTexture(freq: string, roleLabel: string, accentHex: string): THREE.CanvasTexture {
-    const [canvas, ctx] = makeCanvas(512, 128);
+    const [canvas, ctx] = makeCanvas(1024, 256);
+    ctx.setTransform(2, 0, 0, 2, 0, 0);
     ctx.fillStyle = '#050a12';
     ctx.fillRect(0, 0, 512, 128);
 
@@ -1286,6 +1393,7 @@ export class CockpitTextureBank {
 
   private drawPfd(state: ClientGameState | null, scenario: AirportScenario): void {
     const ctx = this.pfdCtx;
+    ctx.setTransform(2, 0, 0, 2, 0, 0);
     const w = 512;
     const h = 256;
 
@@ -1414,6 +1522,7 @@ export class CockpitTextureBank {
 
   private drawRadar(state: ClientGameState | null, scenario: AirportScenario): void {
     const ctx = this.radarCtx;
+    ctx.setTransform(2, 0, 0, 2, 0, 0);
     const w = 512;
     const h = 256;
 
@@ -1519,6 +1628,7 @@ export class CockpitTextureBank {
 
   private drawEcam(state: ClientGameState | null, scenario: AirportScenario): void {
     const ctx = this.ecamCtx;
+    ctx.setTransform(2, 0, 0, 2, 0, 0);
     const w = 512;
     const h = 256;
 
@@ -1601,7 +1711,9 @@ export class CockpitTextureBank {
   public createMcpPanelTexture(): THREE.CanvasTexture {
     const w = 1024;
     const h = 112;
-    const [canvas, ctx] = makeCanvas(w, h);
+    // 2x HiDPI Retina MCP glareshield display (2048x224)
+    const [canvas, ctx] = makeCanvas(w * 2, h * 2);
+    ctx.setTransform(2, 0, 0, 2, 0, 0);
 
     ctx.fillStyle = '#141b26';
     ctx.fillRect(0, 0, w, h);
@@ -1672,7 +1784,9 @@ export class CockpitTextureBank {
   public createSideInstrumentTexture(side: 'pilot' | 'copilot'): THREE.CanvasTexture {
     const w = 256;
     const h = 256;
-    const [canvas, ctx] = makeCanvas(w, h);
+    // 2x HiDPI Retina Standby Instruments (512x512 CHRONO/QNH & HYD/ELEC)
+    const [canvas, ctx] = makeCanvas(w * 2, h * 2);
+    ctx.setTransform(2, 0, 0, 2, 0, 0);
 
     ctx.fillStyle = '#101722';
     ctx.fillRect(0, 0, w, h);
@@ -1792,154 +1906,91 @@ export class CockpitTextureBank {
     return this.registerTexture(new THREE.CanvasTexture(canvas), true);
   }
 
-  /**
-   * Generates and caches a crisp 512x512 procedural aerial terrain map per airport
-   * (winding river/coastline, snowy fields or metro road grids, warm amber street clusters).
-   */
-  public getAerialTerrainTexture(scenarioId: string): THREE.CanvasTexture {
-    const cached = this.terrainCache.get(scenarioId);
-    if (cached) return cached;
+  private createApronAlphaTexture(): THREE.CanvasTexture {
+    const w = 128;
+    const h = 256;
+    const [canvas, ctx] = makeCanvas(w, h);
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, w, h);
 
-    const size = 512;
+    // Feathered rounded-rectangle alpha mask so runway apron blends seamlessly into satellite aerial ground
+    const gradX = ctx.createLinearGradient(0, 0, w, 0);
+    gradX.addColorStop(0, 'rgba(255,255,255,0)');
+    gradX.addColorStop(0.22, 'rgba(255,255,255,0.92)');
+    gradX.addColorStop(0.5, 'rgba(255,255,255,1)');
+    gradX.addColorStop(0.78, 'rgba(255,255,255,0.92)');
+    gradX.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = gradX;
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.globalCompositeOperation = 'destination-in';
+    const gradY = ctx.createLinearGradient(0, 0, 0, h);
+    gradY.addColorStop(0, 'rgba(255,255,255,0)');
+    gradY.addColorStop(0.14, 'rgba(255,255,255,1)');
+    gradY.addColorStop(0.86, 'rgba(255,255,255,1)');
+    gradY.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = gradY;
+    ctx.fillRect(0, 0, w, h);
+
+    return this.registerTexture(new THREE.CanvasTexture(canvas), false);
+  }
+
+  private createSkyPanoramaFallback(isAurora: boolean): THREE.CanvasTexture {
+    const w = 256;
+    const h = 128;
+    const [canvas, ctx] = makeCanvas(w, h);
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    if (isAurora) {
+      grad.addColorStop(0, '#071224');
+      grad.addColorStop(0.42, '#10314b');
+      grad.addColorStop(0.72, '#1f5c63');
+      grad.addColorStop(1, '#325368');
+    } else {
+      grad.addColorStop(0, '#10203a');
+      grad.addColorStop(0.45, '#334d6c');
+      grad.addColorStop(0.78, '#7e655c');
+      grad.addColorStop(1, '#c48660');
+    }
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    const tex = this.registerTexture(new THREE.CanvasTexture(canvas), true);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    return tex;
+  }
+
+  private createAerialTerrainFallback(isAlpine: boolean): THREE.CanvasTexture {
+    // Soft organic non-grid twilight ground fallback (upgraded seamlessly by aerial-city-dusk.jpg / aerial-alpine-dusk.jpg!)
+    const size = 256;
     const [canvas, ctx] = makeCanvas(size, size);
-
-    const palettes: Record<
-      string,
-      { base: string; patchA: string; patchB: string; water: string; road: string; urban: number; river: boolean }
-    > = {
-      yul: {
-        base: '#2b3a4d',
-        patchA: '#3e536b',
-        patchB: '#223041',
-        water: '#152b44',
-        road: 'rgba(253, 212, 138, 0.48)',
-        urban: 1.0,
-        river: true,
-      },
-      lhr: {
-        base: '#1e2430',
-        patchA: '#2a3342',
-        patchB: '#19212c',
-        water: '#16253b',
-        road: 'rgba(251, 184, 108, 0.56)',
-        urban: 1.35,
-        river: true,
-      },
-      hnd: {
-        base: '#0d213d',
-        patchA: '#132d52',
-        patchB: '#1c2638',
-        water: '#0a1c36',
-        road: 'rgba(255, 198, 128, 0.62)',
-        urban: 1.2,
-        river: false,
-      },
-      osl: {
-        base: '#223548',
-        patchA: '#355069',
-        patchB: '#182838',
-        water: '#10293e',
-        road: 'rgba(186, 230, 253, 0.35)',
-        urban: 0.55,
-        river: true,
-      },
-      kef: {
-        base: '#162938',
-        patchA: '#284558',
-        patchB: '#0f202d',
-        water: '#0a1f30',
-        road: 'rgba(125, 211, 252, 0.32)',
-        urban: 0.25,
-        river: false,
-      },
-      pbh: {
-        base: '#293545',
-        patchA: '#38485c',
-        patchB: '#1f2a38',
-        water: '#1a3b52',
-        road: 'rgba(253, 224, 150, 0.42)',
-        urban: 0.4,
-        river: true,
-      },
-    };
-
-    const pal = palettes[scenarioId] ?? palettes.yul;
-    ctx.fillStyle = pal.base;
+    ctx.fillStyle = isAlpine ? '#1b2836' : '#151b26';
     ctx.fillRect(0, 0, size, size);
 
-    let seed = scenarioId.charCodeAt(0) * 997 + 131;
+    let seed = isAlpine ? 4127 : 2089;
     const rand = () => {
       seed = (seed * 16807) % 2147483647;
       return (seed - 1) / 2147483646;
     };
 
-    // Organic terrain / snowfield / coastal land patches
-    for (let i = 0; i < 95; i++) {
-      const px = rand() * size;
-      const py = rand() * size;
-      const rw = 26 + rand() * 90;
-      const rh = 18 + rand() * 68;
-      ctx.fillStyle = rand() > 0.45 ? pal.patchA : pal.patchB;
-      ctx.globalAlpha = 0.42;
+    for (let i = 0; i < 65; i++) {
+      ctx.fillStyle = isAlpine
+        ? rand() > 0.5
+          ? 'rgba(56, 76, 98, 0.36)'
+          : 'rgba(18, 30, 44, 0.45)'
+        : rand() > 0.5
+          ? 'rgba(34, 42, 58, 0.42)'
+          : 'rgba(14, 20, 32, 0.5)';
       ctx.beginPath();
-      ctx.ellipse(px, py, rw, rh, rand() * Math.PI, 0, Math.PI * 2);
+      ctx.ellipse(rand() * size, rand() * size, 16 + rand() * 44, 12 + rand() * 34, rand() * Math.PI, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.globalAlpha = 1.0;
 
-    // Winding River (St. Lawrence / Thames / Fjord / Paro Chhu) or Tokyo Bay water half
-    if (pal.river) {
-      ctx.save();
-      ctx.strokeStyle = pal.water;
-      ctx.lineWidth = scenarioId === 'yul' || scenarioId === 'osl' ? 52 : 34;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(0, size * 0.36);
-      ctx.bezierCurveTo(size * 0.3, size * 0.22, size * 0.68, size * 0.56, size, size * 0.42);
-      ctx.stroke();
-
-      // Subtle glossy water sheen along river center
-      ctx.strokeStyle = 'rgba(186, 230, 253, 0.16)';
-      ctx.lineWidth = 10;
-      ctx.stroke();
-      ctx.restore();
-    } else if (scenarioId === 'hnd') {
-      // Shimmering Tokyo Bay + glowing harbor waterfront on left/right edges
-      ctx.fillStyle = '#182234';
-      ctx.fillRect(0, 0, size * 0.28, size);
-      ctx.fillRect(size * 0.74, 0, size * 0.26, size);
-    }
-
-    // Arterial lighted avenues & warm suburban blocks (replaces random scattered dots!)
-    const roadCount = Math.round(14 * pal.urban);
-    ctx.strokeStyle = pal.road;
-    ctx.lineWidth = 2;
-    for (let i = 0; i < roadCount; i++) {
-      const horiz = rand() > 0.45;
-      const pos = rand() * size;
-      ctx.beginPath();
-      if (horiz) {
-        ctx.moveTo(0, pos);
-        ctx.lineTo(size, pos + (rand() - 0.5) * 40);
-      } else {
-        ctx.moveTo(pos, 0);
-        ctx.lineTo(pos + (rand() - 0.5) * 40, size);
-      }
-      ctx.stroke();
-    }
-
-    // Warm glowing city district light clusters
-    const clusterCount = Math.round(28 * pal.urban);
-    for (let c = 0; c < clusterCount; c++) {
-      const cx = rand() * size;
-      const cy = rand() * size;
-      // Keep center airport corridor clean
-      if (Math.abs(cx - size * 0.5) < 42) continue;
-      for (let d = 0; d < 10; d++) {
-        const dx = cx + (rand() - 0.5) * 34;
-        const dy = cy + (rand() - 0.5) * 28;
-        ctx.fillStyle = rand() > 0.25 ? 'rgba(254, 215, 140, 0.78)' : 'rgba(186, 230, 253, 0.65)';
-        ctx.fillRect(dx, dy, 2.5, 2.5);
+    if (!isAlpine) {
+      // Subtle scattered city light specks (NO artificial yellow grid lines!)
+      for (let i = 0; i < 180; i++) {
+        ctx.fillStyle = rand() > 0.25 ? 'rgba(252, 204, 124, 0.52)' : 'rgba(186, 224, 252, 0.32)';
+        ctx.fillRect(rand() * size, rand() * size, 1.8, 1.8);
       }
     }
 
@@ -1947,8 +1998,18 @@ export class CockpitTextureBank {
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(3, 3);
-    this.terrainCache.set(scenarioId, tex);
     return tex;
+  }
+
+  /**
+   * Returns photorealistic aerial satellite ground map for the active airport
+   * (`aerial-alpine-dusk.jpg` for Nordic/Himalayan OSL/KEF/PBH; `aerial-city-dusk.jpg` for YUL/LHR/HND).
+   */
+  public getAerialTerrainTexture(scenarioId: string): THREE.CanvasTexture {
+    if (scenarioId === 'osl' || scenarioId === 'kef' || scenarioId === 'pbh') {
+      return this.aerialAlpineDuskMap;
+    }
+    return this.aerialCityDuskMap;
   }
 
   public dispose(): void {
@@ -1958,6 +2019,7 @@ export class CockpitTextureBank {
     }
     this.textures.length = 0;
     this.diceFaceCache.clear();
-    this.terrainCache.clear();
+    this.skyLoadedListeners.length = 0;
+    this.skinLoadedListeners.length = 0;
   }
 }

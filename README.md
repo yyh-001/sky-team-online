@@ -11,9 +11,9 @@ An interactive **Three.js 3D Airliner Flight Deck** web implementation of the co
 
 - **Photorealistic Multi-Tier 3D Airliner Cockpit (`Three.js` + WebGL2)**
   - Strictly non-overlapping Airbus/Boeing 3-tier architecture: overhanging MCP/FCU glareshield with Master Warn/Caution annunciators, 5 recessed MIP glass displays (`CHRONO/QNH`, `PFD`, `ND Radar`, `ECAM`, `HYD/ELEC`), and a coplanar 3-wing lower console flanked by Airbus sidesticks.
-  - Seated 3D Captain & First Officer in aviation uniforms with 2-bone analytic IK hands that physically grip the sidesticks, pick dice, and operate throttles, switches, flaps, radios, and coffee mugs.
+  - Seated 67-bone skeletally-rigged 3D Captain & First Officer (`public/models/crew.glb`) in airline uniforms with Bose-style aviation headsets, gold-striped epaulettes, matte-leather flight gloves, and continuous quaternion bone-rotation IK hands that physically grip the sidesticks, pick dice, and operate throttles, switches, flaps, radios, and coffee mugs.
   - True 3D beveled clearcoat dice (`RoundedBoxGeometry`) with roll tumbles, selection lift, coffee `±1` preview, and smooth parabolic placement arcs directly into recessed anodized sockets.
-  - Six seamless `1024×1024` PBR albedo textures (`public/textures/`) with luminance-derived bump/roughness maps, `AgXToneMapping`, PMREM sky IBL reflections, exponential `FogExp2` aerial haze, procedural Rayleigh/Mie sky & FBM cloud decks, and a 3D Airport Complex (ATC tower, hangars, terminal, lit skyscraper skyline, PAPI & runway rabbit strobes).
+  - Six seamless `1024×1024` PBR albedo PNGs + five photographic `2048×1024` / `1024×1024` exterior & riveted-aircraft-skin JPEGs (`public/textures/`) with `16×` anisotropic filtering, HiDPI crispness across all quality tiers, `AgXToneMapping`, photographic PMREM sky IBL reflections, exponential `FogExp2` aerial haze, and a 3D Airport Complex (multi-tier ATC tower with spinning rooftop radar, lit hangars, feathered apron, lit skyscraper skyline, PAPI & runway rabbit strobes).
   - Adaptive quality presets (**`流畅` / `标准` / `极致`**) with GPU auto-detection delivering locked **60–90 FPS** even on integrated GPUs.
 - **3rd-Person Commercial Airliner Chase View (`机外`, Hotkey `4`)**
   - Switch seamlessly to an exterior Twin-Jet Airliner chase camera with drag-orbit & zoom, spinning turbofans, banking wings, nav/strobe beacons, and **live animated landing gear, trailing-edge flaps, and speedbrake spoilers** synced directly to cockpit switches!
@@ -86,7 +86,8 @@ npm test             # 34 Vitest unit, WebSocket & WebRTC P2P integration tests
 │   ├── components/      # Aviation HUD, 6-station tutorial coach, lobby dispatch & modals
 │   ├── hooks/           # Unified WS / WebRTC P2P transport hook with reconnect recovery
 │   └── audio/           # Procedural Web Audio ambient engine & aviation Foley synthesizer
-├── public/textures/     # 6 × 1024×1024 seamless PBR albedo maps (metal, leather, bulkhead, runway, skyline, concrete)
+├── public/models/       # 67-bone skeletally-rigged humanoid crew GLB (`crew.glb`)
+├── public/textures/     # 6 × 1024×1024 PBR PNGs + 5 × photographic sky/satellite/aircraft JPEGs
 ├── .github/workflows/   # Automated GitHub Pages CI/CD workflow
 └── vite.config.ts
 ```
@@ -96,4 +97,5 @@ npm test             # 34 Vitest unit, WebSocket & WebRTC P2P integration tests
 ## Attribution & Disclaimer
 
 This is an **unofficial, non-commercial fan project** created for learning and personal enjoyment.
-All game rules, mechanics, and original design credit belong to the acclaimed board game ***Sky Team*** designed by **Luc Rémond** and published by **Le Scorpion Masqué**. Please support the official tabletop release!
+- All game rules, mechanics, and original design credit belong to the acclaimed board game ***Sky Team*** designed by **Luc Rémond** and published by **Le Scorpion Masqué**. Please support the official tabletop release!
+- 3D skeletal crew base model (`public/models/crew.glb`) uses the `readyplayer.me.glb` sample humanoid avatar from [`mrdoob/three.js`](https://github.com/mrdoob/three.js) (MIT License; original Ready Player Me sample asset).

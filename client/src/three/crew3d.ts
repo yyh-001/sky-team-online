@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { ClientGameState, Role, SlotId } from '../../../shared/types';
 import type { CockpitMesh } from './cockpitMesh';
 import type { DiceManager } from './dice3d';
@@ -16,30 +18,6 @@ type HandPose =
 
 type ActionKind = 'seat_only' | 'throttle' | 'switch' | 'coffee' | 'reroll';
 
-interface FingerRig {
-  proximal: THREE.Group;
-  distal: THREE.Group;
-}
-
-interface HandRig {
-  root: THREE.Group;
-  wristMesh: THREE.Group;
-  thumb: FingerRig;
-  fingers: FingerRig[]; // index, middle, ring, pinky
-  curPoseCurl: number[]; // [thumb, index, middle, ring, pinky]
-  curThumbAbduct: number;
-}
-
-interface ArmRig {
-  upperArm: THREE.Group;
-  forearm: THREE.Group;
-  hand: HandRig;
-  upperLen: number;
-  forearmLen: number;
-  poleHint: THREE.Vector3;
-  handSide: -1 | 1; // -1 = left hand, +1 = right hand
-}
-
 interface ActiveAction {
   kind: ActionKind;
   slotId: SlotId | null;
@@ -52,65 +30,107 @@ interface ActiveAction {
   operatePos: THREE.Vector3;
 }
 
-interface CrewMemberRig {
+interface FingerBones {
+  joints: THREE.Bone[];
+  restQuats: THREE.Quaternion[];
+}
+
+interface SkinnedArmChain {
+  shoulder: THREE.Bone;
+  upper: THREE.Bone;
+  forearm: THREE.Bone;
+  hand: THREE.Bone;
+  shoulderRestQ: THREE.Quaternion;
+  upperRestQ: THREE.Quaternion;
+  forearmRestQ: THREE.Quaternion;
+  handRestQ: THREE.Quaternion;
+  upperLen: number;
+  forearmLen: number;
+  poleHint: THREE.Vector3;
+  handSide: -1 | 1; // -1 = Left, +1 = Right
+  thumb: FingerBones;
+  fingers: FingerBones[]; // Index, Middle, Ring, Pinky
+  curCurls: [number, number, number, number, number];
+}
+
+interface CrewCharacterRig {
   role: Role;
   sign: -1 | 1; // -1 = Pilot (left), +1 = Co-Pilot (right)
-  bodyRoot: THREE.Group; // Seat + Torso + Head (hidden for local POV player in flight)
-  seatGroup: THREE.Group;
-  torsoPivot: THREE.Group;
-  headPivot: THREE.Group;
-  sidestickShoulderAnchor: THREE.Object3D;
-  actionShoulderAnchor: THREE.Object3D;
-  sidestickArm: ArmRig;
-  actionArm: ArmRig;
-  povSidestickArm: ArmRig;
-  povActionArm: ArmRig;
-  // Smooth state
+  seatRoot: THREE.Group;
+  seatMeshGroup: THREE.Group;
+  modelPivot: THREE.Group;
+  modelRoot: THREE.Object3D | null;
+  headMeshes: THREE.Object3D[];
+  headAttachments: THREE.Object3D | null;
+  // Skeleton bones
+  hips: THREE.Bone | null;
+  spine: THREE.Bone | null;
+  spine1: THREE.Bone | null;
+  spine2: THREE.Bone | null;
+  neck: THREE.Bone | null;
+  head: THREE.Bone | null;
+  hipsRestPos: THREE.Vector3;
+  spineRestQ: THREE.Quaternion;
+  spine1RestQ: THREE.Quaternion;
+  spine2RestQ: THREE.Quaternion;
+  neckRestQ: THREE.Quaternion;
+  headRestQ: THREE.Quaternion;
+  sidestickArm: SkinnedArmChain | null;
+  actionArm: SkinnedArmChain | null;
+  // Smooth animation state
+  baseSeatPos: THREE.Vector3;
+  povSeatPos: THREE.Vector3;
   restHandPos: THREE.Vector3;
   povRestHandPos: THREE.Vector3;
-  povShoulderBase: THREE.Vector3;
   curHandPos: THREE.Vector3;
   targetHandPos: THREE.Vector3;
-  curShoulderPos: THREE.Vector3;
+  curLean: number;
+  curTwist: number;
+  curScoot: number;
   curHeadYaw: number;
   curHeadPitch: number;
-  curTorsoLean: number;
+  povReveal: number;
   activeAction: ActiveAction | null;
 }
 
-// Pre-allocated scratch math objects (ZERO per-frame GC allocations!)
-const SCRATCH_SHOULDER = new THREE.Vector3();
-const SCRATCH_TARGET = new THREE.Vector3();
+// Pre-allocated scratch math objects (ZERO per-frame heap allocations!)
+const SCRATCH_S = new THREE.Vector3();
+const SCRATCH_E = new THREE.Vector3();
+const SCRATCH_W = new THREE.Vector3();
 const SCRATCH_DIFF = new THREE.Vector3();
 const SCRATCH_DIR = new THREE.Vector3();
 const SCRATCH_BEND = new THREE.Vector3();
-const SCRATCH_ELBOW = new THREE.Vector3();
-const SCRATCH_WRIST = new THREE.Vector3();
-const SCRATCH_AXIS_X = new THREE.Vector3();
-const SCRATCH_AXIS_Y = new THREE.Vector3();
-const SCRATCH_AXIS_Z = new THREE.Vector3();
-const SCRATCH_MAT4 = new THREE.Matrix4();
-const SCRATCH_QUAT = new THREE.Quaternion();
+const SCRATCH_CUR_DIR = new THREE.Vector3();
+const SCRATCH_DES_DIR = new THREE.Vector3();
+const SCRATCH_CHILD_POS = new THREE.Vector3();
+const SCRATCH_PARENT_Q = new THREE.Quaternion();
+const SCRATCH_PARENT_INV = new THREE.Quaternion();
+const SCRATCH_DELTA_Q = new THREE.Quaternion();
+const SCRATCH_LOCAL_DELTA = new THREE.Quaternion();
+const SCRATCH_EULER = new THREE.Euler();
+const SCRATCH_TMP_Q = new THREE.Quaternion();
 const SCRATCH_STICK_POS = new THREE.Vector3();
 const SCRATCH_DIE_POS = new THREE.Vector3();
 const SCRATCH_OP_POS = new THREE.Vector3();
 const SCRATCH_LOOK_DIR = new THREE.Vector3();
-const SCRATCH_HAND_FWD = new THREE.Vector3();
-const SCRATCH_HAND_UP = new THREE.Vector3();
-const SCRATCH_HAND_RIGHT = new THREE.Vector3();
-const WORLD_UP = new THREE.Vector3(0, 1, 0);
+const SCRATCH_PALM_CUR = new THREE.Vector3();
+const SCRATCH_PALM_DES = new THREE.Vector3();
+const SCRATCH_PROJ_A = new THREE.Vector3();
+const SCRATCH_PROJ_B = new THREE.Vector3();
+const SCRATCH_CROSS = new THREE.Vector3();
 const FALLBACK_BEND = new THREE.Vector3(0, -1, 0);
+const WORLD_DOWN = new THREE.Vector3(0, -1, 0);
 
-// Target finger curls [thumb, index, middle, ring, pinky] + thumb abduction angle per tactile hand pose
-const POSE_TABLE: Record<HandPose, { curls: [number, number, number, number, number]; abduct: number }> = {
-  rest: { curls: [0.22, 0.34, 0.42, 0.48, 0.54], abduct: 0.25 },
-  hover_die: { curls: [0.32, 0.42, 0.58, 0.68, 0.75], abduct: 0.48 },
-  pinch_die: { curls: [0.58, 0.68, 0.72, 0.85, 0.92], abduct: 0.62 },
-  grip_throttle: { curls: [0.78, 1.05, 1.12, 1.14, 1.12], abduct: 0.35 },
-  flip_switch: { curls: [0.64, 0.74, 0.88, 1.02, 1.08], abduct: 0.52 },
-  press_button: { curls: [0.55, 0.14, 1.05, 1.12, 1.16], abduct: 0.32 },
-  hold_mug: { curls: [0.72, 0.88, 0.95, 0.98, 0.96], abduct: 0.56 },
-  sidestick: { curls: [0.85, 1.12, 1.18, 1.2, 1.18], abduct: 0.42 },
+// Target finger curl values [thumb, index, middle, ring, pinky] in radians per phalanx
+const POSE_CURLS: Record<HandPose, [number, number, number, number, number]> = {
+  rest: [0.18, 0.28, 0.34, 0.4, 0.46],
+  hover_die: [0.28, 0.32, 0.48, 0.58, 0.65],
+  pinch_die: [0.55, 0.58, 0.64, 0.78, 0.85],
+  grip_throttle: [0.68, 0.92, 0.98, 1.0, 0.98],
+  flip_switch: [0.58, 0.64, 0.82, 0.94, 0.98],
+  press_button: [0.46, 0.08, 0.94, 1.0, 1.04],
+  hold_mug: [0.64, 0.78, 0.86, 0.9, 0.88],
+  sidestick: [0.74, 0.96, 1.02, 1.05, 1.02],
 };
 
 function smoothstep01(t: number): number {
@@ -143,8 +163,9 @@ export class CrewManager {
 
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
+  private readonly clonedMaterials: THREE.Material[] = [];
 
-  private readonly members: Record<Role, CrewMemberRig>;
+  private readonly members: Record<Role, CrewCharacterRig>;
   private readonly prevSlotSignatures = new Map<SlotId, string>();
   private hasSyncedInitialSlots = false;
 
@@ -153,63 +174,33 @@ export class CrewManager {
   private selectedDieId: string | null = null;
   private suppressSelfArms = false;
   private currentAxis = 0;
+  private disposed = false;
 
-  // Shared materials
-  private readonly skinMat: THREE.MeshStandardMaterial;
-  private readonly skinMatPartner: THREE.MeshStandardMaterial;
-  private readonly shirtMat: THREE.MeshStandardMaterial;
-  private readonly jacketMat: THREE.MeshStandardMaterial;
-  private readonly tieMat: THREE.MeshStandardMaterial;
-  private readonly goldMat: THREE.MeshStandardMaterial;
+  // Shared seat & pilot accessory PBR materials
+  private readonly seatSheepskinMat: THREE.MeshStandardMaterial;
+  private readonly seatBolsterMat: THREE.MeshStandardMaterial;
   private readonly steelMat: THREE.MeshStandardMaterial;
   private readonly headsetMat: THREE.MeshStandardMaterial;
   private readonly cushionMat: THREE.MeshStandardMaterial;
-  private readonly seatLeatherMat: THREE.MeshStandardMaterial;
+  private readonly epBoardMat: THREE.MeshStandardMaterial;
+  private readonly goldMat: THREE.MeshStandardMaterial;
 
   constructor(
     private readonly cockpit: CockpitMesh,
     private readonly dice: DiceManager
   ) {
-    this.skinMat = this.trackMat(
+    this.seatSheepskinMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#d9a482',
-        roughness: 0.68,
-        metalness: 0.02,
+        color: '#2c333f',
+        roughness: 0.92,
+        metalness: 0.04,
       })
     );
-    this.skinMatPartner = this.trackMat(
+    this.seatBolsterMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#cfa07e',
-        roughness: 0.7,
-        metalness: 0.02,
-      })
-    );
-    this.shirtMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#e8eef5',
-        roughness: 0.76,
-        metalness: 0.03,
-      })
-    );
-    this.jacketMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#1b2638',
-        roughness: 0.82,
+        color: '#1b2029',
+        roughness: 0.84,
         metalness: 0.08,
-      })
-    );
-    this.tieMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#0f172a',
-        roughness: 0.52,
-        metalness: 0.14,
-      })
-    );
-    this.goldMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#e5b94c',
-        roughness: 0.28,
-        metalness: 0.86,
       })
     );
     this.steelMat = this.trackMat(
@@ -221,9 +212,9 @@ export class CrewManager {
     );
     this.headsetMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#181e28',
-        roughness: 0.42,
-        metalness: 0.32,
+        color: '#161b24',
+        roughness: 0.38,
+        metalness: 0.35,
       })
     );
     this.cushionMat = this.trackMat(
@@ -233,18 +224,28 @@ export class CrewManager {
         metalness: 0.04,
       })
     );
-    this.seatLeatherMat = this.trackMat(
+    this.epBoardMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#222833',
-        roughness: 0.86,
-        metalness: 0.06,
+        color: '#0f172a',
+        roughness: 0.55,
+        metalness: 0.14,
+      })
+    );
+    this.goldMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#e5b94c',
+        roughness: 0.26,
+        metalness: 0.88,
       })
     );
 
     this.members = {
-      pilot: this.buildCrewMember('pilot'),
-      copilot: this.buildCrewMember('copilot'),
+      pilot: this.createCrewStation('pilot'),
+      copilot: this.createCrewStation('copilot'),
     };
+
+    // Load real skeletally-rigged ReadyPlayerMe humanoid GLB asynchronously (single fetch, cloned for both seats!)
+    this.loadSkeletalCrewGLB();
   }
 
   private trackGeo<T extends THREE.BufferGeometry>(g: T): T {
@@ -257,545 +258,496 @@ export class CrewManager {
     return m;
   }
 
-  private buildCrewMember(role: Role): CrewMemberRig {
+  private createCrewStation(role: Role): CrewCharacterRig {
     const sign: -1 | 1 = role === 'pilot' ? -1 : 1;
-    const isCaptain = role === 'pilot';
-    const skin = isCaptain ? this.skinMat : this.skinMatPartner;
 
-    // Seated neatly outside Tier C wing consoles (|x| = 1.88 -> inner shoulder at 1.60, >= 0.28 clear of all slots & MIP!)
-    const bodyRoot = new THREE.Group();
-    bodyRoot.position.set(sign * 1.88, 0.04, 0.56);
-    bodyRoot.rotation.y = -sign * 0.22; // turned subtly inward toward center pedestal & partner
-    this.root.add(bodyRoot);
+    // Seated strictly OUTSIDE & BEHIND coplanar wing consoles (|x| <= 2.01, z <= +0.04) and dice tray (z <= +0.50)!
+    // At x = ±1.94, z = +0.76 (with tighter 48-deg cockpit cam): +0.29 clear of FLAP 5-6 / GEAR 1-2 & handsomely framed in 1080p!
+    const baseSeatPos = new THREE.Vector3(sign * 1.94, 0, 0.76);
+    // Local POV seated anchor sits cleanly outside left/right edge so torso never clips camera while real skinned arm reaches in!
+    const povSeatPos = new THREE.Vector3(sign * 1.92, -0.18, 0.92);
 
-    // 1. Sculpted Airliner Flight Deck Seat Backrest & Sheepskin Headrest
-    const seatGroup = new THREE.Group();
-    bodyRoot.add(seatGroup);
+    const seatRoot = new THREE.Group();
+    seatRoot.position.copy(baseSeatPos);
+    seatRoot.rotation.y = -sign * 0.18;
+    this.root.add(seatRoot);
 
-    const backrest = new THREE.Mesh(
-      this.trackGeo(new RoundedBoxGeometry(0.62, 0.72, 0.14, 2, 0.035)),
-      this.seatLeatherMat
-    );
-    backrest.position.set(0, 0.36, 0.24);
-    backrest.rotation.x = -0.09;
-    seatGroup.add(backrest);
+    // 1. AAA Sculpted Airbus Ribbed Sheepskin Flight Deck Seat
+    const seatMeshGroup = this.buildRibbedPilotSeat();
+    seatRoot.add(seatMeshGroup);
 
-    // Side bolsters hugging the crew's back
-    for (const bx of [-0.28, 0.28]) {
-      const bolster = new THREE.Mesh(
-        this.trackGeo(new RoundedBoxGeometry(0.11, 0.62, 0.18, 2, 0.03)),
-        this.cushionMat
-      );
-      bolster.position.set(bx, 0.34, 0.19);
-      bolster.rotation.y = bx < 0 ? 0.25 : -0.25;
-      seatGroup.add(bolster);
-    }
+    // 2. Model Pivot where the cloned 67-bone humanoid GLB sits cleanly on the seat cushion
+    const modelPivot = new THREE.Group();
+    seatRoot.add(modelPivot);
 
-    // Dual chrome headrest stanchions + contoured headrest cushion
-    for (const hx of [-0.085, 0.085]) {
-      const post = new THREE.Mesh(
-        this.trackGeo(new THREE.CylinderGeometry(0.012, 0.012, 0.16, 8)),
-        this.steelMat
-      );
-      post.position.set(hx, 0.76, 0.24);
-      seatGroup.add(post);
-    }
-    const headrest = new THREE.Mesh(
-      this.trackGeo(new RoundedBoxGeometry(0.32, 0.22, 0.11, 2, 0.035)),
-      this.seatLeatherMat
-    );
-    headrest.position.set(0, 0.91, 0.23);
-    headrest.rotation.x = 0.08;
-    seatGroup.add(headrest);
-
-    // 2. Sculpted Aviation Uniform Upper Torso (pivots forward slightly when reaching for far controls!)
-    const torsoPivot = new THREE.Group();
-    torsoPivot.position.set(0, 0.12, 0.04);
-    bodyRoot.add(torsoPivot);
-
-    // Tailored dark navy flight vest / blazer torso frame
-    const chest = new THREE.Mesh(
-      this.trackGeo(new RoundedBoxGeometry(0.48, 0.5, 0.24, 3, 0.055)),
-      this.shirtMat
-    );
-    chest.position.set(0, 0.31, 0);
-    torsoPivot.add(chest);
-
-    // Dark navy uniform vest side panels leaving crisp white pilot shirt V-front & tie clearly visible!
-    for (const vx of [-0.17, 0.17]) {
-      const lapel = new THREE.Mesh(
-        this.trackGeo(new RoundedBoxGeometry(0.17, 0.46, 0.252, 2, 0.025)),
-        this.jacketMat
-      );
-      lapel.position.set(vx, 0.3, 0.004);
-      torsoPivot.add(lapel);
-    }
-
-    // Crisp white upper chest yoke & folded shirt collar
-    const collarGeo = this.trackGeo(new THREE.CylinderGeometry(0.095, 0.11, 0.072, 16));
-    const collar = new THREE.Mesh(collarGeo, this.shirtMat);
-    collar.position.set(0, 0.565, 0.015);
-    torsoPivot.add(collar);
-
-    // Dark aviation tie + knot + brushed silver tie clip
-    const tieKnot = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(0.046, 0.044, 0.032)),
-      this.tieMat
-    );
-    tieKnot.position.set(0, 0.535, -0.118);
-    const tieBlade = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(0.052, 0.32, 0.016)),
-      this.tieMat
-    );
-    tieBlade.position.set(0, 0.365, -0.122);
-    const tieClip = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(0.056, 0.011, 0.02)),
-      this.steelMat
-    );
-    tieClip.position.set(0, 0.405, -0.128);
-    torsoPivot.add(tieKnot, tieBlade, tieClip);
-
-    // Metallic pilot wings insignia pin on left breast
-    const wingsPin = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(0.078, 0.018, 0.012)),
-      this.goldMat
-    );
-    wingsPin.position.set(-0.12, 0.44, -0.128);
-    torsoPivot.add(wingsPin);
-
-    // Shoulder caps + Gold-striped Epaulettes (4 stripes Captain, 3 stripes First Officer!)
-    const stripeCount = isCaptain ? 4 : 3;
-    const epBoardGeo = this.trackGeo(new THREE.BoxGeometry(0.135, 0.018, 0.068));
-    const epStripeGeo = this.trackGeo(new THREE.BoxGeometry(0.011, 0.022, 0.07));
-    const shoulderCapGeo = this.trackGeo(new THREE.SphereGeometry(0.105, 14, 12));
-
-    for (const sx of [-1, 1] as const) {
-      const cap = new THREE.Mesh(shoulderCapGeo, this.jacketMat);
-      cap.scale.set(1.05, 0.92, 0.96);
-      cap.position.set(sx * 0.255, 0.48, 0);
-      torsoPivot.add(cap);
-
-      const board = new THREE.Mesh(epBoardGeo, this.tieMat);
-      board.position.set(sx * 0.205, 0.562, 0.004);
-      board.rotation.z = -sx * 0.15;
-      torsoPivot.add(board);
-
-      for (let s = 0; s < stripeCount; s++) {
-        const stripe = new THREE.Mesh(epStripeGeo, this.goldMat);
-        const offset = (s - (stripeCount - 1) / 2) * 0.022;
-        stripe.position.set(offset, 0.002, 0);
-        board.add(stripe);
-      }
-    }
-
-    // Shoulder world-anchor transforms for 2-bone IK (outer = sidestick arm, inner = action arm!)
-    const sidestickShoulderAnchor = new THREE.Object3D();
-    sidestickShoulderAnchor.position.set(sign * 0.275, 0.465, -0.01);
-    torsoPivot.add(sidestickShoulderAnchor);
-
-    const actionShoulderAnchor = new THREE.Object3D();
-    actionShoulderAnchor.position.set(-sign * 0.275, 0.465, -0.01);
-    torsoPivot.add(actionShoulderAnchor);
-
-    // 3. Sculpted Head, Hair & Pro Noise-Canceling Aviation Headset + Boom Mic
-    const headPivot = new THREE.Group();
-    headPivot.position.set(0, 0.59, 0.01);
-    torsoPivot.add(headPivot);
-
-    const neck = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(0.064, 0.074, 0.11, 14)),
-      skin
-    );
-    neck.position.set(0, 0.04, 0);
-    headPivot.add(neck);
-
-    const cranium = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.138, 20, 16)), skin);
-    cranium.scale.set(0.92, 1.1, 0.98);
-    cranium.position.set(0, 0.205, -0.005);
-    headPivot.add(cranium);
-
-    // Subtle sculpted jaw/chin & nose bridge
-    const jaw = new THREE.Mesh(
-      this.trackGeo(new RoundedBoxGeometry(0.165, 0.11, 0.16, 2, 0.04)),
-      skin
-    );
-    jaw.position.set(0, 0.125, -0.025);
-    headPivot.add(jaw);
-
-    const nose = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.022, 0.056, 8)), skin);
-    nose.rotation.x = -Math.PI * 0.42;
-    nose.position.set(0, 0.19, -0.142);
-    headPivot.add(nose);
-
-    // Subtle dark eyebrows & aviation-style matte sunglasses/eyes (refined flight-sim facial read)
-    const hairMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: isCaptain ? '#232833' : '#2e221b',
-        roughness: 0.82,
-        metalness: 0.06,
-      })
-    );
-    for (const ex of [-0.044, 0.044]) {
-      const brow = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.036, 0.009, 0.012)), hairMat);
-      brow.position.set(ex, 0.23, -0.128);
-      const eye = new THREE.Mesh(
-        this.trackGeo(new THREE.SphereGeometry(0.012, 8, 8)),
-        this.headsetMat
-      );
-      eye.position.set(ex, 0.206, -0.126);
-      headPivot.add(brow, eye);
-    }
-
-    // Sculpted neat airline pilot hair cap
-    const hairCap = new THREE.Mesh(
-      this.trackGeo(new THREE.SphereGeometry(0.144, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.56)),
-      hairMat
-    );
-    hairCap.scale.set(0.94, 1.08, 1.02);
-    hairCap.position.set(0, 0.215, 0.008);
-    hairCap.rotation.x = 0.18;
-    headPivot.add(hairCap);
-
-    // Aviation Noise-Canceling Headset (headband arch, dual earcups, silver trim rings, boom mic)
-    const headband = new THREE.Mesh(
-      this.trackGeo(new THREE.TorusGeometry(0.145, 0.012, 8, 22, Math.PI)),
-      this.headsetMat
-    );
-    headband.position.set(0, 0.225, -0.005);
-    headPivot.add(headband);
-
-    const topPad = new THREE.Mesh(
-      this.trackGeo(new RoundedBoxGeometry(0.11, 0.022, 0.036, 2, 0.008)),
-      this.cushionMat
-    );
-    topPad.position.set(0, 0.37, -0.005);
-    headPivot.add(topPad);
-
-    const earCupGeo = this.trackGeo(new THREE.CylinderGeometry(0.056, 0.056, 0.046, 16));
-    earCupGeo.rotateZ(Math.PI / 2);
-    const earRingGeo = this.trackGeo(new THREE.TorusGeometry(0.046, 0.006, 8, 18));
-    earRingGeo.rotateY(Math.PI / 2);
-
-    for (const ex of [-1, 1] as const) {
-      const cup = new THREE.Mesh(earCupGeo, this.headsetMat);
-      cup.position.set(ex * 0.142, 0.205, -0.005);
-      const ring = new THREE.Mesh(earRingGeo, this.steelMat);
-      ring.position.set(ex * 0.166, 0.205, -0.005);
-      headPivot.add(cup, ring);
-    }
-
-    // Flexible boom microphone sweeping from the inner earcup toward the mouth + foam tip
-    const micSide = -sign; // inner side facing center console & camera
-    const boomPivot = new THREE.Group();
-    boomPivot.position.set(micSide * 0.145, 0.18, -0.02);
-    const boomStalk = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(0.005, 0.005, 0.16, 8)),
-      this.headsetMat
-    );
-    boomStalk.rotation.x = Math.PI * 0.44;
-    boomStalk.rotation.z = micSide * 0.46;
-    boomStalk.position.set(-micSide * 0.042, -0.026, -0.074);
-    const micFoam = new THREE.Mesh(
-      this.trackGeo(new THREE.SphereGeometry(0.017, 10, 8)),
-      this.cushionMat
-    );
-    micFoam.scale.set(1.2, 0.85, 0.85);
-    micFoam.position.set(-micSide * 0.095, -0.052, -0.146);
-    boomPivot.add(boomStalk, micFoam);
-    headPivot.add(boomPivot);
-
-    // 4. Articulated 2-Bone IK Arms:
-    //    - Seated arms (`sidestickArm`, `actionArm`) attach to visible Partner/Lobby shoulders with exact human proportions.
-    //    - First-person POV arms (`povSidestickArm`, `povActionArm`) root strictly off-screen (z >= 1.62, y <= 0.14)
-    //      with longer reach so proximal ends NEVER enter the viewport even during max reaches!
-    const stickSide: -1 | 1 = role === 'pilot' ? -1 : 1;
-    const actionSide: -1 | 1 = role === 'pilot' ? 1 : -1;
-
-    const sidestickArm = this.buildArmRig(
-      stickSide,
-      0.56,
-      0.52,
-      new THREE.Vector3(sign * 0.72, -0.62, 0.34).normalize(),
-      skin,
-      false,
-      stripeCount
-    );
-
-    const actionArm = this.buildArmRig(
-      actionSide,
-      0.8,
-      0.78,
-      new THREE.Vector3(sign * 0.56, -0.68, 0.48).normalize(),
-      skin,
-      true,
-      stripeCount
-    );
-
-    const povSidestickArm = this.buildArmRig(
-      stickSide,
-      0.92,
-      0.86,
-      new THREE.Vector3(sign * 0.72, -0.68, 0.14).normalize(),
-      skin,
-      false,
-      stripeCount
-    );
-
-    const povActionArm = this.buildArmRig(
-      actionSide,
-      1.48,
-      1.32,
-      new THREE.Vector3(sign * 0.62, -0.78, 0.12).normalize(),
-      skin,
-      true,
-      stripeCount
-    );
-
-    // Natural poised idle rest targets (completely clear of all 8 dice, AUTOBRAKES, and bottom HUD!)
-    const restHandPos = new THREE.Vector3(sign * 1.2, 0.02, 0.44);
-    const povRestHandPos = new THREE.Vector3(sign * 1.18, -0.1, 0.68);
-    // Firmly below & behind bottom camera frustum edge (y_bottom >= 0.55 at z=1.60 -> 0.49 units below viewport!)
-    const povShoulderBase = new THREE.Vector3(sign * 1.42, 0.06, 1.88);
+    // Partner idle hand rests naturally beside own seat/lap (z = +0.68 -> strictly behind console & dice tray!)
+    const restHandPos = new THREE.Vector3(sign * 1.82, -0.02, 0.66);
+    const povRestHandPos = new THREE.Vector3(sign * 1.56, -0.42, 0.94);
 
     return {
       role,
       sign,
-      bodyRoot,
-      seatGroup,
-      torsoPivot,
-      headPivot,
-      sidestickShoulderAnchor,
-      actionShoulderAnchor,
-      sidestickArm,
-      actionArm,
-      povSidestickArm,
-      povActionArm,
+      seatRoot,
+      seatMeshGroup,
+      modelPivot,
+      modelRoot: null,
+      headMeshes: [],
+      headAttachments: null,
+      hips: null,
+      spine: null,
+      spine1: null,
+      spine2: null,
+      neck: null,
+      head: null,
+      hipsRestPos: new THREE.Vector3(),
+      spineRestQ: new THREE.Quaternion(),
+      spine1RestQ: new THREE.Quaternion(),
+      spine2RestQ: new THREE.Quaternion(),
+      neckRestQ: new THREE.Quaternion(),
+      headRestQ: new THREE.Quaternion(),
+      sidestickArm: null,
+      actionArm: null,
+      baseSeatPos,
+      povSeatPos,
       restHandPos,
       povRestHandPos,
-      povShoulderBase,
       curHandPos: restHandPos.clone(),
       targetHandPos: restHandPos.clone(),
-      curShoulderPos: povShoulderBase.clone(),
+      curLean: 0,
+      curTwist: 0,
+      curScoot: 0,
       curHeadYaw: 0,
-      curHeadPitch: -0.06,
-      curTorsoLean: 0,
+      curHeadPitch: -0.05,
+      povReveal: 0,
       activeAction: null,
     };
   }
 
-  private buildArmRig(
-    handSide: -1 | 1,
-    upperLen: number,
-    forearmLen: number,
-    poleHint: THREE.Vector3,
-    skinMat: THREE.Material,
-    withWatch: boolean,
-    cuffStripes: number
-  ): ArmRig {
-    // Upper arm bone oriented along local +Y from 0..upperLen (tailored dark navy blazer sleeve + closed shoulder/elbow caps!)
-    const upperArm = new THREE.Group();
-    const proximalCap = new THREE.Mesh(
-      this.trackGeo(new THREE.SphereGeometry(0.074, 12, 10)),
-      this.jacketMat
+  private buildRibbedPilotSeat(): THREE.Group {
+    const group = new THREE.Group();
+
+    // Seat pan cushion under the pilot's thighs
+    const cushion = new THREE.Mesh(
+      this.trackGeo(new RoundedBoxGeometry(0.62, 0.14, 0.56, 2, 0.04)),
+      this.seatSheepskinMat
     );
-    upperArm.add(proximalCap);
+    cushion.position.set(0, -0.26, 0.02);
+    group.add(cushion);
 
-    const upperMesh = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(0.064, 0.074, upperLen, 14)),
-      this.jacketMat
+    // Tall contoured dark leather outer shell backrest
+    const backShell = new THREE.Mesh(
+      this.trackGeo(new RoundedBoxGeometry(0.6, 0.84, 0.13, 3, 0.038)),
+      this.seatBolsterMat
     );
-    upperMesh.position.y = upperLen * 0.5;
-    upperArm.add(upperMesh);
+    backShell.position.set(0, 0.28, 0.27);
+    backShell.rotation.x = -0.1;
+    group.add(backShell);
 
-    const elbowCap = new THREE.Mesh(
-      this.trackGeo(new THREE.SphereGeometry(0.064, 12, 10)),
-      this.jacketMat
-    );
-    elbowCap.position.y = upperLen;
-    upperArm.add(elbowCap);
-    this.root.add(upperArm);
-
-    // Forearm bone oriented along local +Y from 0..forearmLen:
-    // Navy pilot blazer sleeve + metallic gold rank cuff braid -> crisp white shirt cuff -> steel aviator watch -> skin wrist!
-    const forearm = new THREE.Group();
-    const shirtCuffLen = 0.078;
-    const bareWristLen = 0.095;
-    const jacketSleeveLen = Math.max(0.18, forearmLen - shirtCuffLen - bareWristLen);
-
-    const jacketMesh = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(0.053, 0.064, jacketSleeveLen, 14)),
-      this.jacketMat
-    );
-    jacketMesh.position.y = jacketSleeveLen * 0.5;
-    forearm.add(jacketMesh);
-
-    // Subtle gold pilot cuff rank braid near navy jacket sleeve hem
-    const braidGeo = this.trackGeo(new THREE.CylinderGeometry(0.0545, 0.055, 0.008, 14));
-    for (let b = 0; b < Math.min(2, cuffStripes); b++) {
-      const braid = new THREE.Mesh(braidGeo, this.goldMat);
-      braid.position.y = jacketSleeveLen - 0.025 - b * 0.018;
-      forearm.add(braid);
+    // Authentic Airbus horizontally-ribbed sheepskin center back cushions (5 stitched ribs!)
+    const ribGeo = this.trackGeo(new RoundedBoxGeometry(0.38, 0.115, 0.055, 2, 0.022));
+    for (let i = 0; i < 5; i++) {
+      const rib = new THREE.Mesh(ribGeo, this.seatSheepskinMat);
+      rib.position.set(0, -0.02 + i * 0.138, 0.22 - i * 0.013);
+      rib.rotation.x = -0.1;
+      group.add(rib);
     }
 
-    // Crisp white tailored pilot dress-shirt cuff emerging cleanly from the navy blazer cuff
-    const cuff = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(0.047, 0.05, shirtCuffLen, 14)),
-      this.shirtMat
-    );
-    cuff.position.y = jacketSleeveLen + shirtCuffLen * 0.5 - 0.01;
-    forearm.add(cuff);
-
-    // Exposed bare wrist transitioning seamlessly into hand
-    const bareWrist = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(0.038, 0.043, bareWristLen + 0.02, 12)),
-      skinMat
-    );
-    bareWrist.position.y = jacketSleeveLen + shirtCuffLen + bareWristLen * 0.5 - 0.015;
-    forearm.add(bareWrist);
-
-    if (withWatch) {
-      // Brushed stainless steel aviator chronograph wristwatch right past the crisp white cuff!
-      const watchY = jacketSleeveLen + shirtCuffLen + 0.022;
-      const strap = new THREE.Mesh(
-        this.trackGeo(new THREE.TorusGeometry(0.043, 0.0085, 8, 18)),
-        this.steelMat
-      );
-      strap.rotation.x = Math.PI / 2;
-      strap.position.y = watchY;
-      forearm.add(strap);
-
-      const watchCase = new THREE.Mesh(
-        this.trackGeo(new THREE.CylinderGeometry(0.026, 0.026, 0.014, 14)),
-        this.steelMat
-      );
-      watchCase.position.set(0, watchY, 0.041);
-      watchCase.rotation.x = Math.PI / 2;
-      forearm.add(watchCase);
-
-      const watchDial = new THREE.Mesh(
-        this.trackGeo(new THREE.CylinderGeometry(0.02, 0.02, 0.016, 14)),
-        this.headsetMat
-      );
-      watchDial.position.set(0, watchY, 0.042);
-      watchDial.rotation.x = Math.PI / 2;
-      forearm.add(watchDial);
+    // Side lumbar bolsters hugging the backrest cleanly
+    const bolsterGeo = this.trackGeo(new RoundedBoxGeometry(0.11, 0.68, 0.15, 2, 0.032));
+    for (const bx of [-0.26, 0.26]) {
+      const bolster = new THREE.Mesh(bolsterGeo, this.seatBolsterMat);
+      bolster.position.set(bx, 0.26, 0.22);
+      bolster.rotation.y = bx < 0 ? 0.24 : -0.24;
+      bolster.rotation.x = -0.1;
+      group.add(bolster);
     }
 
-    this.root.add(forearm);
+    // Dual brushed-steel headrest stanchions + sculpted sheepskin headrest
+    const postGeo = this.trackGeo(new THREE.CylinderGeometry(0.013, 0.013, 0.2, 8));
+    for (const hx of [-0.088, 0.088]) {
+      const post = new THREE.Mesh(postGeo, this.steelMat);
+      post.position.set(hx, 0.74, 0.28);
+      group.add(post);
+    }
+    const headrest = new THREE.Mesh(
+      this.trackGeo(new RoundedBoxGeometry(0.32, 0.23, 0.11, 2, 0.036)),
+      this.seatSheepskinMat
+    );
+    headrest.position.set(0, 0.91, 0.27);
+    headrest.rotation.x = 0.06;
+    group.add(headrest);
 
-    // Sculpted Articulated Hand (local +Z = fingers forward, +Y = dorsal back-of-hand, -Y = palm facing console!)
-    const hand = this.buildHandRig(handSide, skinMat);
-    this.root.add(hand.root);
-
-    return {
-      upperArm,
-      forearm,
-      hand,
-      upperLen,
-      forearmLen,
-      poleHint,
-      handSide,
-    };
+    return group;
   }
 
-  private buildHandRig(handSide: -1 | 1, skinMat: THREE.Material): HandRig {
-    const root = new THREE.Group();
-    const wristMesh = new THREE.Group();
-    root.add(wristMesh);
-
-    // Tapered sculpted palm
-    const palm = new THREE.Mesh(
-      this.trackGeo(new RoundedBoxGeometry(0.094, 0.032, 0.102, 2, 0.012)),
-      skinMat
+  private loadSkeletalCrewGLB(): void {
+    const loader = new GLTFLoader();
+    const baseUrl = import.meta.env.BASE_URL || '/';
+    loader.load(
+      `${baseUrl}models/crew.glb`,
+      (gltf) => {
+        if (this.disposed) return;
+        const template = gltf.scene;
+        this.attachSkeletonToStation(this.members.pilot, SkeletonUtils.clone(template));
+        this.attachSkeletonToStation(this.members.copilot, SkeletonUtils.clone(template));
+      },
+      undefined,
+      () => {
+        // Non-fatal graceful fallback if GLB fails to fetch
+      }
     );
-    palm.position.set(0, 0, 0.052);
-    wristMesh.add(palm);
+  }
 
-    // In right-handed basis (+Z forward, +Y dorsal up, +X = Y × Z = left):
-    // Right hand (+1) thumb is on LEFT (+X_local); Left hand (-1) thumb is on RIGHT (-X_local)!
-    const thumbXSign = handSide;
-    const thumbProx = new THREE.Group();
-    thumbProx.position.set(thumbXSign * 0.046, -0.005, 0.034);
-    const thumbSeg1 = new THREE.Mesh(
-      this.trackGeo(new THREE.CapsuleGeometry(0.013, 0.03, 5, 8)),
-      skinMat
-    );
-    thumbSeg1.rotation.x = Math.PI / 2;
-    thumbSeg1.position.set(thumbXSign * 0.008, 0, 0.024);
-    thumbProx.add(thumbSeg1);
+  private attachSkeletonToStation(m: CrewCharacterRig, clonedScene: THREE.Object3D): void {
+    const isCaptain = m.role === 'pilot';
 
-    const thumbDist = new THREE.Group();
-    thumbDist.position.set(thumbXSign * 0.012, 0, 0.046);
-    const thumbSeg2 = new THREE.Mesh(
-      this.trackGeo(new THREE.CapsuleGeometry(0.0115, 0.024, 5, 8)),
-      skinMat
-    );
-    thumbSeg2.rotation.x = Math.PI / 2;
-    thumbSeg2.position.set(0, 0, 0.018);
-    thumbDist.add(thumbSeg2);
-    thumbProx.add(thumbDist);
-    wristMesh.add(thumbProx);
+    // Scale realistic 1.87m humanoid to match cockpit proportions (1.58x -> shoulders y≈0.58, head y≈0.98, eyes y≈1.06!)
+    const scale = 1.58;
+    clonedScene.scale.setScalar(scale);
+    // crew.glb faces +Z in bind pose -> rotate PI to face -Z forward out the windshield!
+    clonedScene.rotation.y = Math.PI;
+    // Hips bind height is 1.019m -> place hips cleanly on seat cushion (y ≈ -0.16)
+    clonedScene.position.set(0, -1.76, 0.04);
 
-    // 4 Articulated Fingers (index -> middle -> ring -> pinky ordered from thumb side outward!)
-    const fingerSpecs = [
-      { offset: 0.032, len1: 0.044, len2: 0.034, rad: 0.0115 }, // index
-      { offset: 0.01, len1: 0.049, len2: 0.038, rad: 0.0118 }, // middle
-      { offset: -0.012, len1: 0.045, len2: 0.034, rad: 0.0112 }, // ring
-      { offset: -0.033, len1: 0.036, len2: 0.028, rad: 0.01 }, // pinky
-    ];
+    m.modelPivot.add(clonedScene);
+    m.modelRoot = clonedScene;
 
-    const fingers: FingerRig[] = [];
-    for (const spec of fingerSpecs) {
-      const proximal = new THREE.Group();
-      proximal.position.set(thumbXSign * spec.offset, 0.002, 0.098);
+    // Style realistic ReadyPlayerMe clothed materials into crisp commercial airline Pilot & First Officer uniforms!
+    const boneMap = new Map<string, THREE.Bone>();
+    clonedScene.traverse((obj) => {
+      if ((obj as THREE.Bone).isBone) {
+        boneMap.set(obj.name, obj as THREE.Bone);
+      }
 
-      const seg1 = new THREE.Mesh(
-        this.trackGeo(new THREE.CapsuleGeometry(spec.rad, spec.len1 * 0.55, 5, 8)),
-        skinMat
-      );
-      seg1.rotation.x = Math.PI / 2;
-      seg1.position.z = spec.len1 * 0.5;
-      proximal.add(seg1);
+      if (obj.name === 'Wolf3D_Headwear') {
+        // Hide cowboy hat — we attach neat sculpted airline hair + Bose A30 aviation headset onto Head bone!
+        obj.visible = false;
+        return;
+      }
+      if (obj.name === 'Wolf3D_Beard') {
+        // Captain sports neat trimmed beard; First Officer is clean-shaven for distinct visual identity!
+        obj.visible = isCaptain;
+      }
 
-      const distal = new THREE.Group();
-      distal.position.set(0, 0, spec.len1);
-      const seg2 = new THREE.Mesh(
-        this.trackGeo(new THREE.CapsuleGeometry(spec.rad * 0.88, spec.len2 * 0.55, 5, 8)),
-        skinMat
-      );
-      seg2.rotation.x = Math.PI / 2;
-      seg2.position.z = spec.len2 * 0.5;
-      distal.add(seg2);
-      proximal.add(distal);
+      if (
+        obj.name === 'Wolf3D_Head' ||
+        obj.name === 'EyeLeft' ||
+        obj.name === 'EyeRight' ||
+        obj.name === 'Wolf3D_Teeth' ||
+        obj.name === 'Wolf3D_Beard'
+      ) {
+        m.headMeshes.push(obj);
+      }
 
-      wristMesh.add(proximal);
-      fingers.push({ proximal, distal });
+      if ((obj as THREE.SkinnedMesh).isSkinnedMesh || (obj as THREE.Mesh).isMesh) {
+        const mesh = obj as THREE.Mesh;
+        mesh.frustumCulled = false; // prevent false frustum culling when bones lean/reach
+        mesh.castShadow = false;
+        mesh.receiveShadow = true;
+
+        const origMat = mesh.material;
+        if (origMat && !Array.isArray(origMat)) {
+          const mat = origMat.clone() as THREE.MeshStandardMaterial;
+          this.clonedMaterials.push(mat);
+
+          if (obj.name === 'Wolf3D_Outfit_Top') {
+            // Deep airline navy-slate tailored uniform jacket (keeps real PBR normal map, folds & shirt collar!)
+            mat.color.set(isCaptain ? '#1f324d' : '#253957');
+            mat.roughness = 0.78;
+            mat.metalness = 0.06;
+          } else if (obj.name === 'Wolf3D_Outfit_Bottom' || obj.name === 'Wolf3D_Outfit_Footwear') {
+            mat.color.set('#162030');
+            mat.roughness = 0.85;
+          } else if (obj.name === 'Wolf3D_Body') {
+            // Sleek matte charcoal aviator flight gloves & dark inner collar look (preserves real sculpted finger normal map!)
+            mat.color.set('#273140');
+            mat.roughness = 0.64;
+            mat.metalness = 0.1;
+          } else if (obj.name === 'Wolf3D_Head') {
+            mat.roughness = 0.72;
+            mat.metalness = 0.02;
+          }
+          mesh.material = mat;
+        }
+      }
+    });
+
+    // Capture torso, neck & head bones + rest transforms
+    m.hips = boneMap.get('Hips') ?? null;
+    m.spine = boneMap.get('Spine') ?? null;
+    m.spine1 = boneMap.get('Spine1') ?? null;
+    m.spine2 = boneMap.get('Spine2') ?? null;
+    m.neck = boneMap.get('Neck') ?? null;
+    m.head = boneMap.get('Head') ?? null;
+
+    if (m.hips) m.hipsRestPos.copy(m.hips.position);
+    if (m.spine) m.spineRestQ.copy(m.spine.quaternion);
+    if (m.spine1) m.spine1RestQ.copy(m.spine1.quaternion);
+    if (m.spine2) m.spine2RestQ.copy(m.spine2.quaternion);
+    if (m.neck) m.neckRestQ.copy(m.neck.quaternion);
+    if (m.head) m.headRestQ.copy(m.head.quaternion);
+
+    // Ensure world matrices are fresh before measuring scaled bone lengths & applying seated leg pose
+    m.seatRoot.updateWorldMatrix(true, true);
+
+    // 1. Pose Real Legs Cleanly Seated on the Cushion (thighs forward under console, calves down toward rudder pedals!)
+    this.poseSeatedLegs(boneMap, m.seatRoot);
+
+    // 2. Attach Sculpted Pilot Hair Cap + Pro Aviation Noise-Canceling Headset & Boom Mic directly to Head bone!
+    if (m.head) {
+      m.headAttachments = this.buildHeadsetAndHair(isCaptain, -m.sign);
+      m.head.add(m.headAttachments);
     }
 
+    // 3. Attach Authentic Gold-Striped Pilot Epaulettes (4 Captain / 3 First Officer) directly onto Shoulder bones!
+    const stripeCount = isCaptain ? 4 : 3;
+    const leftSh = boneMap.get('LeftShoulder');
+    const rightSh = boneMap.get('RightShoulder');
+    if (leftSh) leftSh.add(this.buildEpaulette(stripeCount, 1));
+    if (rightSh) rightSh.add(this.buildEpaulette(stripeCount, -1));
+
+    // 4. Build Exact Bone-Rotation-Only Skinned IK Arm Chains:
+    //    - Captain (left seat): LeftArm = sidestick arm, RightArm = action arm!
+    //    - First Officer (right seat): RightArm = sidestick arm, LeftArm = action arm!
+    const stickPrefix = isCaptain ? 'Left' : 'Right';
+    const actionPrefix = isCaptain ? 'Right' : 'Left';
+
+    m.sidestickArm = this.buildSkinnedArmChain(
+      boneMap,
+      stickPrefix,
+      isCaptain ? -1 : 1,
+      new THREE.Vector3(m.sign * 0.78, -0.58, 0.24).normalize()
+    );
+    m.actionArm = this.buildSkinnedArmChain(
+      boneMap,
+      actionPrefix,
+      isCaptain ? 1 : -1,
+      new THREE.Vector3(m.sign * 0.62, -0.7, 0.34).normalize()
+    );
+  }
+
+  private poseSeatedLegs(boneMap: Map<string, THREE.Bone>, seatRoot: THREE.Group): void {
+    seatRoot.updateWorldMatrix(true, true);
+    // Compute seat forward (-Z in seat local) in world space
+    const fwdWorld = new THREE.Vector3(0, 0, -1).applyQuaternion(seatRoot.getWorldQuaternion(new THREE.Quaternion()));
+    const rightWorld = new THREE.Vector3(1, 0, 0).applyQuaternion(seatRoot.getWorldQuaternion(new THREE.Quaternion()));
+
+    for (const side of ['Left', 'Right'] as const) {
+      const upLeg = boneMap.get(`${side}UpLeg`);
+      const leg = boneMap.get(`${side}Leg`);
+      const foot = boneMap.get(`${side}Foot`);
+      if (!upLeg || !leg || !foot) continue;
+
+      const s = side === 'Left' ? -1 : 1;
+      // Thigh points forward & subtly outward resting comfortably on seat cushion
+      const thighDir = fwdWorld.clone().addScaledVector(rightWorld, s * 0.1).addScaledVector(WORLD_DOWN, -0.06).normalize();
+      this.aimBoneAtWorldDir(upLeg, upLeg.quaternion.clone(), leg, thighDir);
+
+      // Calf bends cleanly 88 deg downward toward cockpit rudder pedals!
+      const calfDir = WORLD_DOWN.clone().addScaledVector(fwdWorld, 0.16).normalize();
+      this.aimBoneAtWorldDir(leg, leg.quaternion.clone(), foot, calfDir);
+    }
+  }
+
+  private buildHeadsetAndHair(isCaptain: boolean, micSide: number): THREE.Group {
+    // Coordinates in Head bone local meters (Head faces +Z in bind pose; crown at y≈0.19, ears at x=±0.088, y≈0.065)
+    const group = new THREE.Group();
+
+    const hairMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: isCaptain ? '#222833' : '#2f2219',
+        roughness: 0.84,
+        metalness: 0.05,
+      })
+    );
+
+    // Clean short airline pilot hairstyle covering the crown smoothly where Wolf3D_Headwear cowboy hat sat
+    const hairCap = new THREE.Mesh(
+      this.trackGeo(new THREE.SphereGeometry(0.106, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.56)),
+      hairMat
+    );
+    hairCap.scale.set(0.95, 1.05, 1.04);
+    hairCap.position.set(0, 0.095, -0.008);
+    hairCap.rotation.x = -0.2;
+    group.add(hairCap);
+
+    // Pro Noise-Canceling Aviation Headset (Bose A30 style) mounted directly on Head bone
+    const headband = new THREE.Mesh(
+      this.trackGeo(new THREE.TorusGeometry(0.112, 0.009, 8, 22, Math.PI)),
+      this.headsetMat
+    );
+    headband.position.set(0, 0.09, -0.002);
+    group.add(headband);
+
+    const topPad = new THREE.Mesh(
+      this.trackGeo(new RoundedBoxGeometry(0.085, 0.018, 0.028, 2, 0.006)),
+      this.cushionMat
+    );
+    topPad.position.set(0, 0.202, -0.002);
+    group.add(topPad);
+
+    const cupGeo = this.trackGeo(new THREE.CylinderGeometry(0.044, 0.044, 0.036, 16));
+    cupGeo.rotateZ(Math.PI / 2);
+    const ringGeo = this.trackGeo(new THREE.TorusGeometry(0.036, 0.0048, 8, 18));
+    ringGeo.rotateY(Math.PI / 2);
+
+    for (const ex of [-1, 1] as const) {
+      const cup = new THREE.Mesh(cupGeo, this.headsetMat);
+      cup.position.set(ex * 0.104, 0.072, -0.004);
+      const ring = new THREE.Mesh(ringGeo, this.steelMat);
+      ring.position.set(ex * 0.123, 0.072, -0.004);
+      group.add(cup, ring);
+    }
+
+    // Flexible boom microphone sweeping cleanly from inner earcup forward (+Z = face front!) to mouth
+    const localMicSide = -micSide; // modelRoot rotated PI around Y flips X!
+    const boomStalk = new THREE.Mesh(
+      this.trackGeo(new THREE.CylinderGeometry(0.004, 0.004, 0.125, 8)),
+      this.headsetMat
+    );
+    boomStalk.position.set(localMicSide * 0.072, 0.035, 0.055);
+    boomStalk.rotation.x = Math.PI * 0.44;
+    boomStalk.rotation.z = localMicSide * 0.52;
+    const micFoam = new THREE.Mesh(
+      this.trackGeo(new THREE.SphereGeometry(0.013, 10, 8)),
+      this.cushionMat
+    );
+    micFoam.scale.set(1.2, 0.85, 0.85);
+    micFoam.position.set(localMicSide * 0.034, 0.018, 0.115);
+    group.add(boomStalk, micFoam);
+
+    return group;
+  }
+
+  private buildEpaulette(stripeCount: number, sideDir: -1 | 1): THREE.Group {
+    // Mounted directly on LeftShoulder / RightShoulder bone (in local bone meters)
+    const group = new THREE.Group();
+    const board = new THREE.Mesh(
+      this.trackGeo(new THREE.BoxGeometry(0.056, 0.095, 0.014)),
+      this.epBoardMat
+    );
+    board.position.set(0, 0.075, sideDir * 0.038);
+    board.rotation.x = sideDir * 0.18;
+    group.add(board);
+
+    const stripeGeo = this.trackGeo(new THREE.BoxGeometry(0.058, 0.009, 0.016));
+    for (let s = 0; s < stripeCount; s++) {
+      const stripe = new THREE.Mesh(stripeGeo, this.goldMat);
+      const off = (s - (stripeCount - 1) / 2) * 0.018;
+      stripe.position.set(0, off, 0);
+      board.add(stripe);
+    }
+    return group;
+  }
+
+  private buildSkinnedArmChain(
+    boneMap: Map<string, THREE.Bone>,
+    prefix: 'Left' | 'Right',
+    handSide: -1 | 1,
+    poleHint: THREE.Vector3
+  ): SkinnedArmChain | null {
+    const shoulder = boneMap.get(`${prefix}Shoulder`);
+    const upper = boneMap.get(`${prefix}Arm`);
+    const forearm = boneMap.get(`${prefix}ForeArm`);
+    const hand = boneMap.get(`${prefix}Hand`);
+    if (!shoulder || !upper || !forearm || !hand) return null;
+
+    upper.updateWorldMatrix(true, true);
+    const pU = upper.getWorldPosition(new THREE.Vector3());
+    const pF = forearm.getWorldPosition(new THREE.Vector3());
+    const pH = hand.getWorldPosition(new THREE.Vector3());
+
+    const collectFinger = (name: string): FingerBones => {
+      const joints: THREE.Bone[] = [];
+      const restQuats: THREE.Quaternion[] = [];
+      for (let i = 1; i <= 3; i++) {
+        const b = boneMap.get(`${prefix}Hand${name}${i}`);
+        if (b) {
+          joints.push(b);
+          restQuats.push(b.quaternion.clone());
+        }
+      }
+      return { joints, restQuats };
+    };
+
     return {
-      root,
-      wristMesh,
-      thumb: { proximal: thumbProx, distal: thumbDist },
-      fingers,
-      curPoseCurl: [0.22, 0.34, 0.42, 0.48, 0.54],
-      curThumbAbduct: 0.25,
+      shoulder,
+      upper,
+      forearm,
+      hand,
+      shoulderRestQ: shoulder.quaternion.clone(),
+      upperRestQ: upper.quaternion.clone(),
+      forearmRestQ: forearm.quaternion.clone(),
+      handRestQ: hand.quaternion.clone(),
+      upperLen: pU.distanceTo(pF),
+      forearmLen: pF.distanceTo(pH),
+      poleHint,
+      handSide,
+      thumb: collectFinger('Thumb'),
+      fingers: [
+        collectFinger('Index'),
+        collectFinger('Middle'),
+        collectFinger('Ring'),
+        collectFinger('Pinky'),
+      ],
+      curCurls: [0.18, 0.28, 0.34, 0.4, 0.46],
     };
   }
 
   /**
-   * Analytic 2-bone IK solver with twist-free right-handed orthonormal bone bases (zero heap allocations!).
+   * Pure quaternion shortest-arc bone aimer: rotates `bone` ONLY (never translates!), preserving
+   * authored rest twist so child `childBone` aligns along `desiredWorldDir` with 0 heap allocations!
    */
-  private solveArmIK(
-    arm: ArmRig,
-    shoulderWorld: THREE.Vector3,
-    targetWorld: THREE.Vector3,
-    handForwardHint: THREE.Vector3,
-    handUpHint: THREE.Vector3
+  private aimBoneAtWorldDir(
+    bone: THREE.Bone,
+    restQuat: THREE.Quaternion,
+    childBone: THREE.Bone,
+    desiredWorldDir: THREE.Vector3
   ): void {
-    SCRATCH_DIFF.subVectors(targetWorld, shoulderWorld);
+    bone.quaternion.copy(restQuat);
+    bone.updateWorldMatrix(true, true);
+
+    bone.getWorldPosition(SCRATCH_S);
+    childBone.getWorldPosition(SCRATCH_CHILD_POS);
+    SCRATCH_CUR_DIR.subVectors(SCRATCH_CHILD_POS, SCRATCH_S);
+    if (SCRATCH_CUR_DIR.lengthSq() < 1e-8) return;
+    SCRATCH_CUR_DIR.normalize();
+
+    SCRATCH_DES_DIR.copy(desiredWorldDir).normalize();
+    SCRATCH_DELTA_Q.setFromUnitVectors(SCRATCH_CUR_DIR, SCRATCH_DES_DIR);
+
+    if (bone.parent) {
+      bone.parent.getWorldQuaternion(SCRATCH_PARENT_Q);
+      SCRATCH_PARENT_INV.copy(SCRATCH_PARENT_Q).invert();
+      SCRATCH_LOCAL_DELTA.copy(SCRATCH_PARENT_INV)
+        .multiply(SCRATCH_DELTA_Q)
+        .multiply(SCRATCH_PARENT_Q);
+      bone.quaternion.copy(SCRATCH_LOCAL_DELTA).multiply(restQuat);
+    } else {
+      bone.quaternion.copy(SCRATCH_DELTA_Q).multiply(restQuat);
+    }
+    bone.updateWorldMatrix(true, true);
+  }
+
+  /**
+   * 100% Continuous Bone-Rotation-Only 2-Bone IK on real ReadyPlayerMe `SkinnedMesh` Arm -> ForeArm -> Hand!
+   * NEVER modifies bone `.position` -> mathematically impossible for arms to ever detach from shoulders!
+   */
+  private solveSkinnedArmIK(
+    chain: SkinnedArmChain,
+    targetWristWorld: THREE.Vector3,
+    palmDownBlend: number
+  ): void {
+    // 1. Read exact live world position of upper arm joint (anchored firmly to Shoulder bone!)
+    chain.upper.updateWorldMatrix(true, false);
+    chain.upper.getWorldPosition(SCRATCH_S);
+
+    SCRATCH_DIFF.subVectors(targetWristWorld, SCRATCH_S);
     const rawDist = SCRATCH_DIFF.length();
-    const minD = Math.abs(arm.upperLen - arm.forearmLen) + 0.06;
-    const maxD = arm.upperLen + arm.forearmLen - 0.018;
+    const L1 = chain.upperLen;
+    const L2 = chain.forearmLen;
+    const minD = Math.abs(L1 - L2) + 0.05;
+    const maxD = L1 + L2 - 0.015;
     const d = Math.max(minD, Math.min(maxD, rawDist));
 
     if (rawDist > 1e-5) {
@@ -804,97 +756,90 @@ export class CrewManager {
       SCRATCH_DIR.set(0, -1, 0);
     }
 
-    // Law of cosines for elbow position
-    const a = (arm.upperLen * arm.upperLen - arm.forearmLen * arm.forearmLen + d * d) / (2 * d);
-    const h = Math.sqrt(Math.max(0, arm.upperLen * arm.upperLen - a * a));
+    // 2. Analytic Law of Cosines for natural elbow bend position E
+    const a = (L1 * L1 - L2 * L2 + d * d) / (2 * d);
+    const h = Math.sqrt(Math.max(0, L1 * L1 - a * a));
 
-    // Orthogonalize elbow pole hint against shoulder->wrist direction
-    const dot = arm.poleHint.dot(SCRATCH_DIR);
-    SCRATCH_BEND.copy(arm.poleHint).addScaledVector(SCRATCH_DIR, -dot);
+    const dot = chain.poleHint.dot(SCRATCH_DIR);
+    SCRATCH_BEND.copy(chain.poleHint).addScaledVector(SCRATCH_DIR, -dot);
     if (SCRATCH_BEND.lengthSq() < 1e-5) {
       SCRATCH_BEND.copy(FALLBACK_BEND).addScaledVector(SCRATCH_DIR, -FALLBACK_BEND.dot(SCRATCH_DIR));
     }
     SCRATCH_BEND.normalize();
 
-    SCRATCH_ELBOW.copy(shoulderWorld)
-      .addScaledVector(SCRATCH_DIR, a)
-      .addScaledVector(SCRATCH_BEND, h);
-    SCRATCH_WRIST.copy(shoulderWorld).addScaledVector(SCRATCH_DIR, d);
+    SCRATCH_E.copy(SCRATCH_S).addScaledVector(SCRATCH_DIR, a).addScaledVector(SCRATCH_BEND, h);
+    SCRATCH_W.copy(SCRATCH_S).addScaledVector(SCRATCH_DIR, d);
 
-    // Orient upper arm (+Y from shoulder -> elbow)
-    this.orientBoneY(arm.upperArm, shoulderWorld, SCRATCH_ELBOW, SCRATCH_BEND);
+    // 3. Aim Upper Arm bone (Arm -> ForeArm) strictly via quaternion rotation!
+    SCRATCH_DES_DIR.subVectors(SCRATCH_E, SCRATCH_S);
+    this.aimBoneAtWorldDir(chain.upper, chain.upperRestQ, chain.forearm, SCRATCH_DES_DIR);
 
-    // Orient forearm (+Y from elbow -> wrist)
-    this.orientBoneY(arm.forearm, SCRATCH_ELBOW, SCRATCH_WRIST, SCRATCH_BEND);
+    // 4. Aim ForeArm bone (ForeArm -> Hand) strictly via quaternion rotation!
+    chain.forearm.getWorldPosition(SCRATCH_E);
+    SCRATCH_DES_DIR.subVectors(SCRATCH_W, SCRATCH_E);
+    this.aimBoneAtWorldDir(chain.forearm, chain.forearmRestQ, chain.hand, SCRATCH_DES_DIR);
 
-    // Orient sculpted hand at wrist (+Z forward along handForwardHint, +Y back-of-hand along handUpHint)
-    arm.hand.root.position.copy(SCRATCH_WRIST);
-    SCRATCH_HAND_FWD.copy(handForwardHint);
-    if (SCRATCH_HAND_FWD.lengthSq() < 1e-5) SCRATCH_HAND_FWD.set(0, 0, -1);
-    SCRATCH_HAND_FWD.normalize();
-
-    SCRATCH_HAND_RIGHT.crossVectors(handUpHint, SCRATCH_HAND_FWD);
-    if (SCRATCH_HAND_RIGHT.lengthSq() < 1e-5) {
-      SCRATCH_HAND_RIGHT.set(1, 0, 0);
-    } else {
-      SCRATCH_HAND_RIGHT.normalize();
+    // 5. Natural forearm pronation & wrist orientation so palm faces cleanly down toward console controls!
+    chain.hand.quaternion.copy(chain.handRestQ);
+    if (palmDownBlend > 0.01) {
+      chain.hand.updateWorldMatrix(true, false);
+      // In RPM hand local space, +Z faces the palm (inner side); align palm smoothly toward WORLD_DOWN
+      chain.hand.getWorldQuaternion(SCRATCH_PARENT_Q);
+      SCRATCH_PALM_CUR.set(0, 0, 1).applyQuaternion(SCRATCH_PARENT_Q);
+      // Project both current palm normal & WORLD_DOWN perpendicular to forearm axis (SCRATCH_DES_DIR)
+      SCRATCH_DES_DIR.normalize();
+      SCRATCH_PROJ_A.copy(SCRATCH_PALM_CUR).addScaledVector(
+        SCRATCH_DES_DIR,
+        -SCRATCH_PALM_CUR.dot(SCRATCH_DES_DIR)
+      );
+      SCRATCH_PALM_DES.copy(WORLD_DOWN);
+      SCRATCH_PROJ_B.copy(SCRATCH_PALM_DES).addScaledVector(
+        SCRATCH_DES_DIR,
+        -SCRATCH_PALM_DES.dot(SCRATCH_DES_DIR)
+      );
+      if (SCRATCH_PROJ_A.lengthSq() > 1e-4 && SCRATCH_PROJ_B.lengthSq() > 1e-4) {
+        SCRATCH_PROJ_A.normalize();
+        SCRATCH_PROJ_B.normalize();
+        const cosA = THREE.MathUtils.clamp(SCRATCH_PROJ_A.dot(SCRATCH_PROJ_B), -1, 1);
+        SCRATCH_CROSS.crossVectors(SCRATCH_PROJ_A, SCRATCH_PROJ_B);
+        const signA = SCRATCH_CROSS.dot(SCRATCH_DES_DIR) >= 0 ? 1 : -1;
+        const twistAngle = Math.acos(cosA) * signA * palmDownBlend;
+        // Apply smooth pronation twist around local forearm/hand +Y axis (clamped within ergonomic pronation limits!)
+        const clampedTwist = THREE.MathUtils.clamp(twistAngle, -1.65, 1.65);
+        SCRATCH_EULER.set(0.12 * palmDownBlend, clampedTwist, 0);
+        SCRATCH_TMP_Q.setFromEuler(SCRATCH_EULER);
+        chain.hand.quaternion.multiply(SCRATCH_TMP_Q);
+      }
     }
-    SCRATCH_HAND_UP.crossVectors(SCRATCH_HAND_FWD, SCRATCH_HAND_RIGHT).normalize();
-
-    SCRATCH_MAT4.makeBasis(SCRATCH_HAND_RIGHT, SCRATCH_HAND_UP, SCRATCH_HAND_FWD);
-    SCRATCH_QUAT.setFromRotationMatrix(SCRATCH_MAT4);
-    arm.hand.root.quaternion.copy(SCRATCH_QUAT);
+    chain.hand.updateWorldMatrix(true, false);
   }
 
-  private orientBoneY(
-    bone: THREE.Group,
-    start: THREE.Vector3,
-    end: THREE.Vector3,
-    refHint: THREE.Vector3
-  ): void {
-    bone.position.copy(start);
-    SCRATCH_AXIS_Y.subVectors(end, start);
-    if (SCRATCH_AXIS_Y.lengthSq() < 1e-6) {
-      SCRATCH_AXIS_Y.set(0, -1, 0);
-    } else {
-      SCRATCH_AXIS_Y.normalize();
-    }
-
-    SCRATCH_AXIS_X.crossVectors(SCRATCH_AXIS_Y, refHint);
-    if (SCRATCH_AXIS_X.lengthSq() < 1e-5) {
-      SCRATCH_AXIS_X.crossVectors(SCRATCH_AXIS_Y, WORLD_UP);
-      if (SCRATCH_AXIS_X.lengthSq() < 1e-5) SCRATCH_AXIS_X.set(1, 0, 0);
-    }
-    SCRATCH_AXIS_X.normalize();
-    SCRATCH_AXIS_Z.crossVectors(SCRATCH_AXIS_X, SCRATCH_AXIS_Y).normalize();
-
-    // Right-handed basis (X × Y = Z -> det = +1)
-    SCRATCH_MAT4.makeBasis(SCRATCH_AXIS_X, SCRATCH_AXIS_Y, SCRATCH_AXIS_Z);
-    bone.quaternion.setFromRotationMatrix(SCRATCH_MAT4);
-  }
-
-  private updateHandPose(hand: HandRig, handSide: -1 | 1, pose: HandPose, damp: number): void {
-    const spec = POSE_TABLE[pose];
-    const thumbXSign = handSide;
-
+  private updateSkinnedFingers(chain: SkinnedArmChain, pose: HandPose, damp: number): void {
+    const targets = POSE_CURLS[pose];
     for (let i = 0; i < 5; i++) {
-      hand.curPoseCurl[i] = THREE.MathUtils.lerp(hand.curPoseCurl[i], spec.curls[i], damp);
+      chain.curCurls[i] = THREE.MathUtils.lerp(chain.curCurls[i], targets[i], damp);
     }
-    hand.curThumbAbduct = THREE.MathUtils.lerp(hand.curThumbAbduct, spec.abduct, damp);
 
-    // Apply thumb curl & opposition toward palm (-Y) and inward toward index finger
-    hand.thumb.proximal.rotation.set(
-      hand.curPoseCurl[0] * 0.55,
-      thumbXSign * (0.48 - hand.curThumbAbduct * 0.65),
-      -thumbXSign * hand.curPoseCurl[0] * 0.32
-    );
-    hand.thumb.distal.rotation.set(hand.curPoseCurl[0] * 0.65, 0, 0);
+    // Thumb curl (inward across palm)
+    const thumbCurl = chain.curCurls[0];
+    for (let j = 0; j < chain.thumb.joints.length; j++) {
+      const b = chain.thumb.joints[j];
+      SCRATCH_EULER.set(thumbCurl * 0.45, 0, -chain.handSide * thumbCurl * (j === 0 ? 0.42 : 0.55));
+      SCRATCH_TMP_Q.setFromEuler(SCRATCH_EULER);
+      b.quaternion.copy(chain.thumb.restQuats[j]).multiply(SCRATCH_TMP_Q);
+    }
 
-    // Apply 4 fingers proximal + distal curl downward (+X rotates +Z fingers toward -Y palm!)
-    for (let f = 0; f < 4; f++) {
-      const c = hand.curPoseCurl[f + 1];
-      hand.fingers[f].proximal.rotation.x = c * 0.62;
-      hand.fingers[f].distal.rotation.x = c * 0.85;
+    // 4 Fingers (Index, Middle, Ring, Pinky): positive local X curls cleanly into palm (+Z)!
+    for (let f = 0; f < chain.fingers.length; f++) {
+      const curl = chain.curCurls[f + 1];
+      const finger = chain.fingers[f];
+      for (let j = 0; j < finger.joints.length; j++) {
+        const b = finger.joints[j];
+        const mul = j === 0 ? 0.72 : j === 1 ? 0.95 : 0.75;
+        SCRATCH_EULER.set(curl * mul, 0, 0);
+        SCRATCH_TMP_Q.setFromEuler(SCRATCH_EULER);
+        b.quaternion.copy(finger.restQuats[j]).multiply(SCRATCH_TMP_Q);
+      }
     }
   }
 
@@ -902,7 +847,6 @@ export class CrewManager {
     this.suppressSelfArms = suppress;
   }
 
-  /** Programmatically trigger a control-operating reach animation for a crew member. */
   public triggerControlAction(role: Role, slotId: SlotId): void {
     const member = this.members[role];
     const kind = classifySlotAction(slotId);
@@ -910,14 +854,14 @@ export class CrewManager {
     const seatPos = new THREE.Vector3();
     const dummyQ = new THREE.Quaternion();
     if (!this.cockpit.getSlotWorldTransform(slotId, seatPos, dummyQ)) return;
-    // Offset wrist cleanly back/up from the die so fingertips meet the exact die/slot center!
-    seatPos.y += 0.075;
-    seatPos.z += 0.085;
+    // Wrist sits cleanly back/up from slot so fingertips land directly on the die/switch!
+    seatPos.y += 0.085;
+    seatPos.z += 0.14;
 
     const operatePos = new THREE.Vector3();
     if (this.cockpit.getControlOperateWorldPos(slotId, operatePos)) {
-      operatePos.y += kind === 'throttle' ? 0.05 : 0.065;
-      operatePos.z += kind === 'throttle' ? 0.095 : 0.085;
+      operatePos.y += kind === 'throttle' ? 0.065 : 0.08;
+      operatePos.z += kind === 'throttle' ? 0.145 : 0.135;
     } else {
       operatePos.copy(seatPos);
     }
@@ -927,31 +871,30 @@ export class CrewManager {
       kind,
       slotId,
       elapsed: 0,
-      seatEnd: 0.27,
-      operateEnd: isTwoStage ? 0.72 : 0.62,
-      totalDuration: isTwoStage ? 1.04 : 0.94,
+      seatEnd: 0.28,
+      operateEnd: isTwoStage ? 0.74 : 0.64,
+      totalDuration: isTwoStage ? 1.06 : 0.96,
       startPos: member.curHandPos.clone(),
       seatPos,
       operatePos,
     };
   }
 
-  /** Trigger action hand pressing the amber physical REROLL pushbutton. */
   public triggerRerollAction(role?: Role): void {
     const targetRole = role ?? this.yourRole;
     const member = this.members[targetRole];
     const btnPos = new THREE.Vector3();
     if (!this.cockpit.getRerollWorldPos(btnPos)) return;
-    btnPos.y += 0.065;
-    btnPos.z += 0.095;
+    btnPos.y += 0.085;
+    btnPos.z += 0.145;
 
     member.activeAction = {
       kind: 'reroll',
       slotId: null,
       elapsed: 0,
       seatEnd: 0.25,
-      operateEnd: 0.56,
-      totalDuration: 0.88,
+      operateEnd: 0.58,
+      totalDuration: 0.9,
       startPos: member.curHandPos.clone(),
       seatPos: btnPos.clone(),
       operatePos: btnPos,
@@ -972,7 +915,6 @@ export class CrewManager {
       return;
     }
 
-    // Detect newly placed dice on ANY slot (both local player AND Partner/AI/P2P!)
     const nextSignatures = new Map<SlotId, string>();
     const newlyPlaced: Array<{ slotId: SlotId; role: Role }> = [];
 
@@ -1004,67 +946,80 @@ export class CrewManager {
     const armDamp = 1 - Math.exp(-safeDt / 0.085);
     const poseDamp = 1 - Math.exp(-safeDt / 0.09);
     const headDamp = 1 - Math.exp(-safeDt / 0.16);
-    const leanDamp = 1 - Math.exp(-safeDt / 0.14);
+    const leanDamp = 1 - Math.exp(-safeDt / 0.13);
 
-    // Ensure cockpit matrices are fresh before sampling live sidesticks/throttles/switches
     this.cockpit.root.updateWorldMatrix(true, false);
 
     for (const role of ['pilot', 'copilot'] as const) {
       const m = this.members[role];
       const isLocalPov = !this.isLobby && role === this.yourRole;
 
-      // 1. Zero-Clipping POV Visibility:
-      //    - Lobby: BOTH full seated Captain & First Officer visible!
-      //    - In-Flight: Partner shows FULL seated body + seated arms; Local player hides own body & uses off-screen POV arms!
-      m.bodyRoot.visible = !isLocalPov;
+      // 1. Visibility & Zero Self-Camera Clipping:
+      //    - Lobby: BOTH full seated Captain & First Officer visible in sculpted ribbed seats!
+      //    - In-Flight Partner: FULL seated character + ribbed seat + headset + gold epaulettes visible!
+      //    - In-Flight Local Player: Hide seat & head permanently (zero camera clip!); show continuous skinned
+      //      arm smoothly ONLY during die selection / switch operation so idle view stays 100% clean!
+      m.seatMeshGroup.visible = !isLocalPov;
+      for (const hm of m.headMeshes) {
+        hm.visible = !isLocalPov && !(hm.name === 'Wolf3D_Beard' && role === 'copilot');
+      }
+      if (m.headAttachments) m.headAttachments.visible = !isLocalPov;
 
-      const showSeatedArms = !isLocalPov;
-      const showPovArms = isLocalPov && !this.suppressSelfArms;
+      const hasPovEngagement =
+        isLocalPov &&
+        !this.suppressSelfArms &&
+        Boolean(m.activeAction || (this.selectedDieId && this.dice.getDieWorldPos(this.selectedDieId, SCRATCH_DIE_POS)));
+      m.povReveal = THREE.MathUtils.lerp(
+        m.povReveal,
+        hasPovEngagement ? 1 : 0,
+        1 - Math.exp(-safeDt / (hasPovEngagement ? 0.075 : 0.14))
+      );
 
-      const setArmVisible = (arm: ArmRig, vis: boolean) => {
-        arm.upperArm.visible = vis;
-        arm.forearm.visible = vis;
-        arm.hand.root.visible = vis;
-      };
-      setArmVisible(m.sidestickArm, showSeatedArms);
-      setArmVisible(m.actionArm, showSeatedArms);
-      setArmVisible(m.povSidestickArm, showPovArms);
-      setArmVisible(m.povActionArm, showPovArms);
+      if (m.modelRoot) {
+        m.modelRoot.visible = !isLocalPov || (!this.suppressSelfArms && m.povReveal > 0.05);
+      }
 
-      if (!showSeatedArms && !showPovArms) continue;
+      if (!m.modelRoot || !m.modelRoot.visible) {
+        if (isLocalPov) {
+          m.curHandPos.copy(m.povRestHandPos);
+          m.seatRoot.position.copy(m.povSeatPos);
+        }
+        continue;
+      }
 
-      // 2. Subtle natural breathing & torso ergonomic forward lean during reaches
-      const breath = Math.sin(elapsed * 1.45 + (role === 'pilot' ? 0 : 1.7));
+      // Position station cleanly (Partner stays in real seat; Local POV leans subtly from side edge when reaching!)
+      const breath = Math.sin(elapsed * 1.4 + (role === 'pilot' ? 0 : 1.7));
       let desiredLean = 0;
-      let desiredHeadYaw = m.sign * 0.12 + Math.sin(elapsed * 0.35 + (role === 'pilot' ? 0 : 2.1)) * 0.08;
-      let desiredHeadPitch = -0.05 + breath * 0.015;
+      let desiredTwist = 0;
+      let desiredScoot = 0;
+      let desiredHeadYaw = m.sign * 0.1 + Math.sin(elapsed * 0.32 + (role === 'pilot' ? 0 : 2.1)) * 0.07;
+      let desiredHeadPitch = -0.04 + breath * 0.015;
       let desiredActionPose: HandPose = 'rest';
 
-      // 3. Evaluate Action Hand Target Position & Pose
+      // 2. Evaluate Action Hand Choreography (Reach -> Operate -> Retract)
       const act = m.activeAction;
       if (act) {
         act.elapsed += safeDt;
 
-        // Refresh live moving mechanical control position (throttle lever / switch / flap lever!)
         if (act.slotId && act.kind !== 'seat_only' && act.kind !== 'reroll') {
           if (this.cockpit.getControlOperateWorldPos(act.slotId, SCRATCH_OP_POS)) {
             act.operatePos.set(
               SCRATCH_OP_POS.x,
-              SCRATCH_OP_POS.y + (act.kind === 'throttle' ? 0.05 : 0.065),
-              SCRATCH_OP_POS.z + (act.kind === 'throttle' ? 0.095 : 0.085)
+              SCRATCH_OP_POS.y + (act.kind === 'throttle' ? 0.065 : 0.08),
+              SCRATCH_OP_POS.z + (act.kind === 'throttle' ? 0.145 : 0.135)
             );
           }
         }
 
         if (act.elapsed < act.seatEnd) {
-          // Phase 1: Reach along natural elevated arc to seat the die!
           const u = smoothstep01(act.elapsed / act.seatEnd);
           m.targetHandPos.lerpVectors(act.startPos, act.seatPos, u);
-          m.targetHandPos.y += Math.sin(u * Math.PI) * 0.16;
+          m.targetHandPos.y += Math.sin(u * Math.PI) * 0.15;
           desiredActionPose = act.kind === 'reroll' ? 'press_button' : 'pinch_die';
-          desiredLean = u * 0.24;
+          desiredLean = u * 0.42;
+          desiredTwist = -u * m.sign * 0.2;
+          desiredScoot = u;
         } else if (act.elapsed < act.operateEnd) {
-          // Phase 2: Operate the control (push throttle / flip switch / tap coffee mug / press reroll)!
           const u = smoothstep01((act.elapsed - act.seatEnd) / Math.max(0.01, act.operateEnd - act.seatEnd));
           if (act.kind === 'throttle') {
             const shiftU = smoothstep01(Math.min(1, u * 2.2));
@@ -1075,7 +1030,6 @@ export class CrewManager {
             const shiftU = smoothstep01(Math.min(1, u * 2.4));
             m.targetHandPos.lerpVectors(act.seatPos, act.operatePos, shiftU);
             m.targetHandPos.y += Math.sin(shiftU * Math.PI) * 0.045;
-            // Subtle tactile flip flick impulse midway through Operate!
             if (u > 0.45 && u < 0.85) {
               m.targetHandPos.z -= Math.sin(((u - 0.45) / 0.4) * Math.PI) * 0.032;
             }
@@ -1087,139 +1041,156 @@ export class CrewManager {
             desiredActionPose = 'hold_mug';
           } else if (act.kind === 'reroll') {
             m.targetHandPos.copy(act.operatePos);
-            m.targetHandPos.y -= Math.sin(u * Math.PI) * 0.028;
+            m.targetHandPos.y -= Math.sin(u * Math.PI) * 0.026;
             desiredActionPose = 'press_button';
           } else {
-            // Axis / Radio decisive seat & tap
             m.targetHandPos.copy(act.seatPos);
             m.targetHandPos.y -= Math.sin(u * Math.PI) * 0.022;
             desiredActionPose = u > 0.45 ? 'press_button' : 'pinch_die';
           }
-          desiredLean = 0.24;
+          desiredLean = 0.42;
+          desiredTwist = -m.sign * 0.2;
+          desiredScoot = 1.0;
         } else if (act.elapsed < act.totalDuration) {
-          // Phase 3: Smooth retract arc back to resting poise
           const u = smoothstep01((act.elapsed - act.operateEnd) / Math.max(0.01, act.totalDuration - act.operateEnd));
           const restTarget = isLocalPov ? m.povRestHandPos : m.restHandPos;
           m.targetHandPos.lerpVectors(act.operatePos, restTarget, u);
-          m.targetHandPos.y += Math.sin(u * Math.PI) * 0.11;
+          m.targetHandPos.y += Math.sin(u * Math.PI) * 0.1;
           desiredActionPose = 'rest';
-          desiredLean = (1 - u) * 0.24;
+          desiredLean = (1 - u) * 0.42;
+          desiredTwist = -(1 - u) * m.sign * 0.2;
+          desiredScoot = 1 - u;
         } else {
           m.activeAction = null;
         }
 
-        // Turn Partner's head smoothly toward the exact control they're operating!
+        // Smooth natural head glance down toward the exact switch/slot Partner is operating!
         if (!isLocalPov && m.activeAction) {
-          SCRATCH_LOOK_DIR.copy(m.targetHandPos).sub(m.bodyRoot.position);
+          SCRATCH_LOOK_DIR.copy(m.targetHandPos).sub(m.seatRoot.position);
           const dx = SCRATCH_LOOK_DIR.x;
           const dz = Math.min(-0.35, SCRATCH_LOOK_DIR.z);
-          desiredHeadYaw = THREE.MathUtils.clamp(Math.atan2(-dx, -dz) + m.sign * 0.22, -0.68, 0.68);
-          desiredHeadPitch = -0.34;
+          desiredHeadYaw = THREE.MathUtils.clamp(Math.atan2(-dx, -dz) + m.sign * 0.18, -0.62, 0.62);
+          desiredHeadPitch = -0.32;
         }
       } else if (
         isLocalPov &&
         this.selectedDieId &&
         this.dice.getDieWorldPos(this.selectedDieId, SCRATCH_DIE_POS)
       ) {
-        // Local player selected a die -> smoothly hover/poise hand right beside the lifted 3D die!
         m.targetHandPos.set(
-          SCRATCH_DIE_POS.x + m.sign * 0.055,
-          SCRATCH_DIE_POS.y + 0.105 + Math.sin(elapsed * 3.8) * 0.008,
-          SCRATCH_DIE_POS.z + 0.115
+          SCRATCH_DIE_POS.x + m.sign * 0.06,
+          SCRATCH_DIE_POS.y + 0.11 + Math.sin(elapsed * 3.8) * 0.008,
+          SCRATCH_DIE_POS.z + 0.15
         );
         desiredActionPose = 'hover_die';
-        desiredLean = 0.08;
+        desiredLean = 0.22;
+        desiredScoot = 0.55;
       } else {
-        // Natural resting poise completely clear of console & dice tray
         const restTarget = isLocalPov ? m.povRestHandPos : m.restHandPos;
-        m.targetHandPos.set(
-          restTarget.x,
-          restTarget.y + breath * 0.007,
-          restTarget.z
-        );
+        m.targetHandPos.set(restTarget.x, restTarget.y + breath * 0.006, restTarget.z);
         desiredActionPose = 'rest';
       }
 
-      // Smoothly damp hand position, torso lean & head glance
+      // 3. Smoothly Damp Skeletal Spine Lean, Twist, Head Glance & Whole-Body Ergonomic Forward Lean
       m.curHandPos.lerp(m.targetHandPos, armDamp);
-      m.curTorsoLean = THREE.MathUtils.lerp(m.curTorsoLean, desiredLean, leanDamp);
+      m.curLean = THREE.MathUtils.lerp(m.curLean, desiredLean, leanDamp);
+      m.curTwist = THREE.MathUtils.lerp(m.curTwist, desiredTwist, leanDamp);
+      m.curScoot = THREE.MathUtils.lerp(m.curScoot, desiredScoot, leanDamp);
       m.curHeadYaw = THREE.MathUtils.lerp(m.curHeadYaw, desiredHeadYaw, headDamp);
       m.curHeadPitch = THREE.MathUtils.lerp(m.curHeadPitch, desiredHeadPitch, headDamp);
 
-      m.torsoPivot.rotation.x = -m.curTorsoLean; // negative X tilts torso forward (-Z)!
-      m.torsoPivot.position.y = 0.12 + breath * 0.006;
-      m.headPivot.rotation.y = m.curHeadYaw;
-      m.headPivot.rotation.x = m.curHeadPitch;
-      // Subtle horizon-stabilizing head counter-tilt as aircraft banks!
-      m.headPivot.rotation.z = THREE.MathUtils.lerp(
-        m.headPivot.rotation.z,
-        -this.currentAxis * 0.032,
-        headDamp
-      );
-
-      // Refresh torso matrices so shoulder world anchors track breathing & forward lean accurately
-      m.bodyRoot.updateWorldMatrix(true, true);
-
-      // 4. Solve Outer Sidestick Arm 2-Bone IK (locked to live animated Airbus sidestick!)
-      const activeStickArm = isLocalPov ? m.povSidestickArm : m.sidestickArm;
-      if (this.cockpit.getSidestickGripWorldPos(role, SCRATCH_STICK_POS)) {
-        if (isLocalPov) {
-          // Firmly off-screen below/outside side frustum margin so proximal end is never visible
-          SCRATCH_SHOULDER.set(m.sign * 2.42, 0.08, 1.48);
-        } else {
-          m.sidestickShoulderAnchor.getWorldPosition(SCRATCH_SHOULDER);
-        }
-        // Hand wraps around vertical sidestick handle (palm facing inward toward stick)
-        SCRATCH_HAND_FWD.set(-m.sign * 0.18, 0.12, -0.97);
-        SCRATCH_HAND_UP.set(m.sign * 0.75, 0.66, 0);
-        this.solveArmIK(
-          activeStickArm,
-          SCRATCH_SHOULDER,
-          SCRATCH_STICK_POS,
-          SCRATCH_HAND_FWD,
-          SCRATCH_HAND_UP
-        );
-        this.updateHandPose(activeStickArm.hand, activeStickArm.handSide, 'sidestick', poseDamp);
-      }
-
-      // 5. Solve Inner Action Arm 2-Bone IK
-      const activeActionArm = isLocalPov ? m.povActionArm : m.actionArm;
       if (isLocalPov) {
-        // Off-screen first-person shoulder strictly clamped z >= 1.62 & y <= 0.14 so proximal shoulder end NEVER enters viewport!
-        const reachBiasX = (m.curHandPos.x - m.povRestHandPos.x) * 0.12;
-        const reachBiasZ = Math.min(0, m.curHandPos.z - m.povRestHandPos.z) * 0.16;
-        const targetX = m.povShoulderBase.x + reachBiasX;
-        const clampedX = m.sign < 0 ? Math.min(-1.24, targetX) : Math.max(1.24, targetX);
-        const clampedY = Math.min(0.14, m.povShoulderBase.y + (m.activeAction ? 0.06 : 0));
-        const clampedZ = Math.max(1.62, m.povShoulderBase.z + reachBiasZ);
-
-        SCRATCH_TARGET.set(clampedX, clampedY, clampedZ);
-        m.curShoulderPos.lerp(SCRATCH_TARGET, leanDamp);
-        m.curShoulderPos.z = Math.max(1.62, m.curShoulderPos.z);
-        m.curShoulderPos.y = Math.min(0.14, m.curShoulderPos.y);
-        SCRATCH_SHOULDER.copy(m.curShoulderPos);
+        // Local POV torso stays hidden outside side-bottom margin while real continuous skinned arm reaches effortlessly!
+        const reachForward = Math.min(0, m.curHandPos.z - 0.1) * 0.45;
+        const reachInward = (m.curHandPos.x - m.povRestHandPos.x) * 0.26;
+        m.seatRoot.position.set(
+          m.sign < 0
+            ? Math.min(-1.55, m.povSeatPos.x + reachInward)
+            : Math.max(1.55, m.povSeatPos.x + reachInward),
+          m.povSeatPos.y - 0.08 * (1 - m.povReveal),
+          THREE.MathUtils.clamp(m.povSeatPos.z + reachForward, 0.52, 1.05)
+        );
       } else {
-        m.actionShoulderAnchor.getWorldPosition(SCRATCH_SHOULDER);
-        // Ergonomic shoulder protraction when partner reaches across to center pedestal or far slots
-        if (m.activeAction) {
-          SCRATCH_SHOULDER.x += (m.curHandPos.x - SCRATCH_SHOULDER.x) * 0.28;
-          SCRATCH_SHOULDER.z += Math.min(0, m.curHandPos.z - SCRATCH_SHOULDER.z) * 0.3;
+        // Partner stays firmly seated in real cockpit seat; subtle whole-body forward lean ONLY during deep reaches!
+        m.seatRoot.position.copy(m.baseSeatPos);
+        if (m.hips) {
+          // modelRoot is rotated PI -> local +Z on Hips moves forward (-Z world)!
+          m.hips.position.set(
+            m.hipsRestPos.x + m.sign * m.curScoot * 0.07,
+            m.hipsRestPos.y + breath * 0.004 - m.curScoot * 0.02,
+            m.hipsRestPos.z + m.curScoot * 0.14
+          );
         }
       }
 
-      // Orient hand naturally pointing from wrist toward console/target with back-of-hand facing up (+Y)
-      SCRATCH_HAND_FWD.subVectors(m.curHandPos, SCRATCH_SHOULDER);
-      SCRATCH_HAND_FWD.y = Math.max(-0.55, Math.min(-0.18, SCRATCH_HAND_FWD.y * 0.5 - 0.25));
-      SCRATCH_HAND_FWD.z = Math.min(-0.42, SCRATCH_HAND_FWD.z);
-      SCRATCH_HAND_UP.set(-m.sign * 0.15, 0.98, 0.12).normalize();
+      // Distribute forward ergonomic spine lean & inward twist smoothly across Spine -> Spine1 -> Spine2
+      // Note: modelRoot is rotated PI around Y, so +X on Spine bends forward toward -Z world!
+      const applySpineBone = (
+        bone: THREE.Bone | null,
+        restQ: THREE.Quaternion,
+        leanShare: number,
+        twistShare: number
+      ) => {
+        if (!bone) return;
+        SCRATCH_EULER.set(m.curLean * leanShare + breath * 0.008, m.curTwist * twistShare, 0);
+        SCRATCH_TMP_Q.setFromEuler(SCRATCH_EULER);
+        bone.quaternion.copy(restQ).multiply(SCRATCH_TMP_Q);
+      };
+      applySpineBone(m.spine, m.spineRestQ, 0.35, 0.35);
+      applySpineBone(m.spine1, m.spine1RestQ, 0.35, 0.35);
+      applySpineBone(m.spine2, m.spine2RestQ, 0.3, 0.3);
 
-      this.solveArmIK(activeActionArm, SCRATCH_SHOULDER, m.curHandPos, SCRATCH_HAND_FWD, SCRATCH_HAND_UP);
-      this.updateHandPose(activeActionArm.hand, activeActionArm.handSide, desiredActionPose, poseDamp);
+      // Apply natural Neck & Head glance + horizon-stabilizing bank counter-tilt (scale Neck to 0 in local POV!)
+      if (m.neck) {
+        m.neck.scale.setScalar(isLocalPov ? 0.0001 : 1.0);
+        SCRATCH_EULER.set(-m.curHeadPitch * 0.45, m.curHeadYaw * 0.45, this.currentAxis * 0.015);
+        SCRATCH_TMP_Q.setFromEuler(SCRATCH_EULER);
+        m.neck.quaternion.copy(m.neckRestQ).multiply(SCRATCH_TMP_Q);
+      }
+      if (m.head) {
+        SCRATCH_EULER.set(-m.curHeadPitch * 0.55, m.curHeadYaw * 0.55, this.currentAxis * 0.02);
+        SCRATCH_TMP_Q.setFromEuler(SCRATCH_EULER);
+        m.head.quaternion.copy(m.headRestQ).multiply(SCRATCH_TMP_Q);
+      }
+
+      m.seatRoot.updateWorldMatrix(true, true);
+
+      // 4. Solve Outer Sidestick Arm via 100% Continuous Bone-Rotation IK (Partner & Lobby crew!)
+      if (m.sidestickArm && this.cockpit.getSidestickGripWorldPos(role, SCRATCH_STICK_POS)) {
+        if (isLocalPov) {
+          // Rest local sidestick arm cleanly down by side so no clipped hand intrudes on far margin
+          SCRATCH_STICK_POS.set(m.sign * 2.32, -0.32, 0.92);
+        }
+        this.solveSkinnedArmIK(m.sidestickArm, SCRATCH_STICK_POS, 0.25);
+        this.updateSkinnedFingers(m.sidestickArm, 'sidestick', poseDamp);
+      }
+
+      // 5. Solve Inner Action Arm via 100% Continuous Bone-Rotation IK (ZERO detached shoulders ever!)
+      if (m.actionArm) {
+        // Subtle natural clavicle shoulder protraction on Shoulder bone during reaches
+        SCRATCH_EULER.set(0, -m.actionArm.handSide * m.curScoot * 0.16, 0);
+        SCRATCH_TMP_Q.setFromEuler(SCRATCH_EULER);
+        m.actionArm.shoulder.quaternion.copy(m.actionArm.shoulderRestQ).multiply(SCRATCH_TMP_Q);
+        m.actionArm.shoulder.updateWorldMatrix(true, true);
+
+        const palmBlend = desiredActionPose === 'rest' ? 0.45 : 0.9;
+        this.solveSkinnedArmIK(m.actionArm, m.curHandPos, palmBlend);
+        this.updateSkinnedFingers(m.actionArm, desiredActionPose, poseDamp);
+      }
     }
   }
 
   public dispose(): void {
+    this.disposed = true;
     for (const g of this.geometries) g.dispose();
     for (const m of this.materials) m.dispose();
+    for (const m of this.clonedMaterials) m.dispose();
+    for (const role of ['pilot', 'copilot'] as const) {
+      this.members[role].modelRoot?.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          (obj as THREE.Mesh).geometry?.dispose();
+        }
+      });
+    }
   }
 }
