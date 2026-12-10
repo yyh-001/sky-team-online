@@ -1,0 +1,798 @@
+import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { DEFAULT_SCENARIO_ID, getScenarioById } from '../../../shared/airports';
+import type { ClientGameState, Role, SlotId, SoundCue } from '../../../shared/types';
+import { CockpitMesh } from './cockpitMesh';
+import { DiceManager } from './dice3d';
+import { CockpitTextureBank } from './textures';
+import { WorldEnvironment } from './worldEnv';
+
+export type CameraPreset = 'cockpit' | 'console' | 'windshield';
+
+export interface HoverSlotInfo {
+  slotId: SlotId;
+  screenX: number;
+  screenY: number;
+}
+
+export interface CockpitSceneCallbacks {
+  onSelectDie?: (dieId: string) => void;
+  onClickSlot?: (slotId: SlotId) => void;
+  onHoverSlot?: (info: HoverSlotInfo | null) => void;
+  onClickReroll?: () => void;
+}
+
+export interface CockpitSceneViewState {
+  gameState: ClientGameState | null;
+  previewScenarioId?: string;
+  selectedDieId: string | null;
+  coffeeDelta: number;
+  legalSlots: SlotId[];
+}
+
+const CockpitGradeShader = {
+  uniforms: {
+    tDiffuse: { value: null as THREE.Texture | null },
+    uDangerPulse: { value: 0.0 },
+    uTime: { value: 0.0 },
+  },
+  vertexShader: `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: `
+    uniform sampler2D tDiffuse;
+    uniform float uDangerPulse;
+    uniform float uTime;
+    varying vec2 vUv;
+
+    float hash12(vec2 p) {
+      vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+      p3 += dot(p3, p3.yzx + 33.33);
+      return fract((p3.x + p3.y) * p3.z);
+    }
+
+    void main() {
+      vec4 texel = texture2D(tDiffuse, vUv);
+      vec3 col = texel.rgb;
+
+      // Subtle aviation cinema split-tone (cool slate shadows, warm golden-amber highlights)
+      float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      vec3 coolShadow = vec3(0.95, 0.99, 1.04);
+      vec3 warmHigh = vec3(1.03, 1.00, 0.96);
+      col *= mix(coolShadow, warmHigh, smoothstep(0.15, 0.82, luma));
+
+      // Gentle contrast crispness
+      col = mix(col, smoothstep(0.0, 1.0, col), 0.08);
+
+      // Restrained optical cockpit vignette
+      vec2 centered = vUv * 2.0 - 1.0;
+      float r2 = dot(centered, centered);
+      float vig = clamp(1.0 - r2 * 0.19, 0.72, 1.0);
+      col *= vig;
+
+      // Dynamic Master Warning crimson edge pulse when |axis| >= 2 or crashed
+      if (uDangerPulse > 0.005) {
+        float edge = smoothstep(0.45, 1.38, r2);
+        col = mix(col, vec3(0.85, 0.08, 0.06), edge * uDangerPulse * 0.42);
+      }
+
+      // Sub-LSB dither to eliminate 8-bit sky gradient banding
+      float dither = (hash12(gl_FragCoord.xy + fract(uTime)) - 0.5) / 255.0;
+      col += dither;
+
+      gl_FragColor = vec4(clamp(col, 0.0, 1.0), texel.a);
+    }
+  `,
+};
+
+export class CockpitScene {
+  private readonly container: HTMLElement;
+  private readonly callbacks: CockpitSceneCallbacks;
+
+  private renderer: THREE.WebGLRenderer | null = null;
+  private composer: EffectComposer | null = null;
+  private composerTarget: THREE.WebGLRenderTarget | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
+  private gradePass: ShaderPass | null = null;
+
+  private scene: THREE.Scene | null = null;
+  private camera: THREE.PerspectiveCamera | null = null;
+  private pmremGenerator: THREE.PMREMGenerator | null = null;
+  private envRT: THREE.WebGLRenderTarget | null = null;
+
+  private textures: CockpitTextureBank | null = null;
+  private world: WorldEnvironment | null = null;
+  private cockpit: CockpitMesh | null = null;
+  private dice: DiceManager | null = null;
+
+  // Dynamic cockpit lighting rig
+  private sunKeyLight: THREE.DirectionalLight | null = null;
+  private skyFillLight: THREE.HemisphereLight | null = null;
+  private emergencyLight: THREE.PointLight | null = null;
+
+  // State & camera animation
+  private viewState: CockpitSceneViewState = {
+    gameState: null,
+    previewScenarioId: DEFAULT_SCENARIO_ID,
+    selectedDieId: null,
+    coffeeDelta: 0,
+    legalSlots: [],
+  };
+  private cameraPreset: CameraPreset = 'cockpit';
+  private activeScenarioId = '';
+
+  private readonly camPos = new THREE.Vector3(-0.3, 1.5, 2.45);
+  private readonly camTarget = new THREE.Vector3(0.25, 0.5, -1.8);
+  private readonly desiredCamPos = new THREE.Vector3(-0.3, 1.5, 2.45);
+  private readonly desiredCamTarget = new THREE.Vector3(0.25, 0.5, -1.8);
+  private currentFov = 46;
+  private desiredFov = 46;
+
+  // Mouse parallax & camera tactile impulse
+  private pointerNdcX = 0;
+  private pointerNdcY = 0;
+  private smoothPointerX = 0;
+  private smoothPointerY = 0;
+  private shakeIntensity = 0;
+  private impulseY = 0;
+  private impulseZ = 0;
+  private dangerLevel = 0;
+
+  // Raycasting & hover state
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly pointerVec = new THREE.Vector2();
+  private hoveredSlotId: SlotId | null = null;
+  private hoveredDieId: string | null = null;
+  private hoveredReroll = false;
+  private pointerDownPos: { x: number; y: number } | null = null;
+
+  // Loop & lifecycle
+  private rafId: number | null = null;
+  private lastFrameTime = 0;
+  private elapsed = 0;
+  private resizeObserver: ResizeObserver | null = null;
+  private disposed = false;
+
+  constructor(container: HTMLElement, callbacks: CockpitSceneCallbacks) {
+    this.container = container;
+    this.callbacks = callbacks;
+
+    this.initWebGL();
+  }
+
+  private initWebGL(): void {
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        powerPreference: 'high-performance',
+        alpha: false,
+      });
+    } catch {
+      this.renderFallbackNotice();
+      return;
+    }
+
+    const width = Math.max(1, this.container.clientWidth || window.innerWidth || 1280);
+    const height = Math.max(1, this.container.clientHeight || window.innerHeight || 800);
+
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(width, height, false);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.AgXToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+
+    const canvas = renderer.domElement;
+    canvas.style.display = 'block';
+    canvas.style.width = '100%';
+    canvas.style.height = '100%';
+    canvas.style.touchAction = 'none';
+    this.container.appendChild(canvas);
+    this.renderer = renderer;
+
+    // Scene & Camera
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#091322');
+    scene.environmentIntensity = 1.25;
+    this.scene = scene;
+
+    const camera = new THREE.PerspectiveCamera(46, width / height, 0.08, 360);
+    camera.position.copy(this.camPos);
+    camera.lookAt(this.camTarget);
+    this.camera = camera;
+
+    // Textures & Subsystems
+    const maxAniso = renderer.capabilities.getMaxAnisotropy();
+    this.textures = new CockpitTextureBank(maxAniso);
+    this.world = new WorldEnvironment(this.textures);
+    this.cockpit = new CockpitMesh(this.textures);
+    this.dice = new DiceManager(this.textures, this.cockpit);
+
+    scene.add(this.world.root);
+    scene.add(this.cockpit.root);
+    scene.add(this.dice.root);
+
+    // Multi-light Aviation Flight Deck Lighting Rig
+    this.setupLighting(scene);
+
+    // PMREM Sky IBL Generator (captures real procedural sky reflections for PBR metals/glass/dice)
+    try {
+      this.pmremGenerator = new THREE.PMREMGenerator(renderer);
+      this.pmremGenerator.compileEquirectangularShader();
+    } catch {
+      this.pmremGenerator = null;
+    }
+
+    // HDR Selective Bloom + AgX Output + Aviation Grade/Vignette Composer (graceful fallback on FBO error)
+    this.setupPostProcessing(renderer, scene, camera, width, height);
+
+    // Initial sync with default scenario
+    this.applyStateToSubsystems();
+
+    // Pointer Events & ResizeObserver
+    canvas.addEventListener('pointermove', this.handlePointerMove);
+    canvas.addEventListener('pointerdown', this.handlePointerDown);
+    canvas.addEventListener('pointerup', this.handlePointerUp);
+    canvas.addEventListener('pointerleave', this.handlePointerLeave);
+
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.resize());
+      this.resizeObserver.observe(this.container);
+    }
+    window.addEventListener('resize', this.handleWindowResize);
+
+    // Start 60fps render loop
+    this.lastFrameTime = performance.now();
+    this.rafId = requestAnimationFrame(this.animate);
+  }
+
+  private renderFallbackNotice(): void {
+    const notice = document.createElement('div');
+    notice.style.cssText =
+      'width:100%;height:100%;display:flex;align-items:center;justify-content:center;' +
+      'background:radial-gradient(circle at 50% 35%, #12233b 0%, #070b14 100%);' +
+      'color:#cbd5e1;font-family:system-ui,sans-serif;font-size:14px;letter-spacing:0.06em;';
+    notice.textContent = '3D FLIGHT DECK · WEBGL UNAVAILABLE (HUD ACTIVE)';
+    this.container.appendChild(notice);
+  }
+
+  private setupLighting(scene: THREE.Scene): void {
+    // Cool zenith sky / warm cockpit console bounce hemisphere light
+    this.skyFillLight = new THREE.HemisphereLight('#a5d8ff', '#1e2538', 0.9);
+    scene.add(this.skyFillLight);
+
+    // Key Sunlight angled cleanly from high front-center so neither wing catches blinding mirror glare
+    const sunKey = new THREE.DirectionalLight('#ffe4c4', 1.45);
+    sunKey.position.set(-0.35, 4.4, -2.9);
+    sunKey.target.position.set(0, 0.1, -0.5);
+    sunKey.castShadow = true;
+    sunKey.shadow.mapSize.set(1024, 1024);
+    sunKey.shadow.camera.near = 0.5;
+    sunKey.shadow.camera.far = 12.0;
+    sunKey.shadow.camera.left = -3.2;
+    sunKey.shadow.camera.right = 3.2;
+    sunKey.shadow.camera.top = 2.6;
+    sunKey.shadow.camera.bottom = -2.4;
+    sunKey.shadow.bias = -0.0006;
+    sunKey.shadow.normalBias = 0.015;
+    scene.add(sunKey, sunKey.target);
+    this.sunKeyLight = sunKey;
+
+    // Balanced overhead cockpit reading floodlight illuminating console legends & dice evenly
+    const overheadDeckLight = new THREE.PointLight('#fff3e0', 1.35, 9.5, 1.4);
+    overheadDeckLight.position.set(0, 2.75, 0.95);
+    scene.add(overheadDeckLight);
+
+    // Pilot left wing cobalt-cyan rim accent
+    const pilotAccent = new THREE.PointLight('#38bdf8', 1.05, 4.5, 1.7);
+    pilotAccent.position.set(-1.95, 1.05, -0.35);
+    scene.add(pilotAccent);
+
+    // Co-Pilot right wing aviation-amber rim accent
+    const copilotAccent = new THREE.PointLight('#fb923c', 1.05, 4.5, 1.7);
+    copilotAccent.position.set(1.95, 1.05, -0.35);
+    scene.add(copilotAccent);
+
+    // Emergency red strobe light (normally off; pulses dramatically on |axis| >= 2 or crash)
+    this.emergencyLight = new THREE.PointLight('#ef4444', 0, 6.5, 1.5);
+    this.emergencyLight.position.set(0, 1.75, -0.6);
+    scene.add(this.emergencyLight);
+  }
+
+  private setupPostProcessing(
+    renderer: THREE.WebGLRenderer,
+    scene: THREE.Scene,
+    camera: THREE.PerspectiveCamera,
+    width: number,
+    height: number
+  ): void {
+    try {
+      const pixelRatio = renderer.getPixelRatio();
+      const rtWidth = Math.max(1, Math.floor(width * pixelRatio));
+      const rtHeight = Math.max(1, Math.floor(height * pixelRatio));
+      const isWebGL2 = renderer.capabilities.isWebGL2;
+
+      const rt = new THREE.WebGLRenderTarget(rtWidth, rtHeight, {
+        type: THREE.HalfFloatType,
+        samples: isWebGL2 ? 4 : 0,
+      });
+      this.composerTarget = rt;
+
+      const composer = new EffectComposer(renderer, rt);
+      composer.setPixelRatio(pixelRatio);
+      composer.setSize(width, height);
+
+      const renderPass = new RenderPass(scene, camera);
+      composer.addPass(renderPass);
+
+      // Selective HDR bloom (threshold 1.45) — only true HDR lights/LEDs/rings glow; labels stay razor-sharp
+      const bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(width, height),
+        0.22,
+        0.36,
+        1.45
+      );
+      composer.addPass(bloomPass);
+      this.bloomPass = bloomPass;
+
+      // Official Three.js OutputPass applies AgXToneMapping + accurate linear->sRGB transform
+      const outputPass = new OutputPass();
+      composer.addPass(outputPass);
+
+      // Final aviation cinema color grade + restrained vignette + red warning pulse + anti-band dither
+      const gradePass = new ShaderPass(CockpitGradeShader);
+      composer.addPass(gradePass);
+      this.gradePass = gradePass;
+
+      this.composer = composer;
+    } catch {
+      this.composerTarget?.dispose();
+      this.composerTarget = null;
+      this.composer = null;
+      this.bloomPass = null;
+      this.gradePass = null;
+    }
+  }
+
+  private refreshSkyIBL(scenarioId: string): void {
+    if (!this.scene || !this.world || !this.pmremGenerator) return;
+    if (this.activeScenarioId === scenarioId && this.envRT) return;
+    this.activeScenarioId = scenarioId;
+
+    try {
+      const nextEnv = this.world.captureSkyPMREM(this.pmremGenerator, scenarioId);
+      const prev = this.envRT;
+      this.envRT = nextEnv;
+      this.scene.environment = nextEnv.texture;
+      if (prev) prev.dispose();
+    } catch {
+      // Non-fatal: continue with direct lights
+    }
+
+    // Harmonize key sunlight & sky hemisphere tint with airport atmosphere
+    if (this.sunKeyLight) {
+      this.sunKeyLight.color.copy(this.world.getSunColor()).lerp(new THREE.Color('#ffffff'), 0.45);
+    }
+    if (this.skyFillLight) {
+      this.skyFillLight.color.copy(this.world.getHorizonColor()).lerp(new THREE.Color('#bae6fd'), 0.5);
+    }
+  }
+
+  private applyStateToSubsystems(): void {
+    const gs = this.viewState.gameState;
+    const scenarioId =
+      gs && gs.phase !== 'lobby'
+        ? gs.scenarioId
+        : this.viewState.previewScenarioId ?? gs?.scenarioId ?? DEFAULT_SCENARIO_ID;
+    const scenario = getScenarioById(scenarioId);
+
+    this.textures?.updateAvionicsDisplays(gs, scenario);
+    this.world?.syncState(gs, scenario);
+    this.cockpit?.syncState(gs, scenario, this.viewState.legalSlots);
+    this.dice?.syncState(gs, this.viewState.selectedDieId, this.viewState.coffeeDelta);
+
+    this.refreshSkyIBL(scenario.id);
+    this.updateCameraTargets();
+  }
+
+  private updateCameraTargets(): void {
+    const gs = this.viewState.gameState;
+    const isLobby = !gs || gs.phase === 'lobby';
+    const yourRole: Role = gs?.yourRole ?? 'pilot';
+    const roleBias = yourRole === 'pilot' ? -0.13 : 0.13;
+
+    if (isLobby) {
+      // Hero title cruise framing: showcase airport sky, runway & cockpit cleanly across the right/center!
+      this.desiredCamPos.set(-0.22, 1.5, 2.52);
+      this.desiredCamTarget.set(0.24, 0.56, -2.0);
+      this.desiredFov = 46;
+      return;
+    }
+
+    switch (this.cameraPreset) {
+      case 'console':
+        // Generous overhead precision view framing ALL 20 console slots + foreground dice with clean margins
+        this.desiredCamPos.set(roleBias * 0.3, 2.54, 1.58);
+        this.desiredCamTarget.set(0, 0.04, -0.66);
+        this.desiredFov = 47;
+        break;
+      case 'windshield':
+        this.desiredCamPos.set(roleBias * 0.55, 1.34, 0.96);
+        this.desiredCamTarget.set(0, 0.88, -14.0);
+        this.desiredFov = 50;
+        break;
+      case 'cockpit':
+      default:
+        this.desiredCamPos.set(roleBias, 1.64, 2.74);
+        this.desiredCamTarget.set(roleBias * 0.22, 0.34, -1.62);
+        this.desiredFov = 47;
+        break;
+    }
+  }
+
+  public updateState(view: CockpitSceneViewState): void {
+    this.viewState = view;
+    if (this.disposed) return;
+    this.applyStateToSubsystems();
+  }
+
+  public setCameraPreset(preset: CameraPreset): void {
+    this.cameraPreset = preset;
+    if (this.disposed) return;
+    this.updateCameraTargets();
+  }
+
+  public triggerCue(cue: SoundCue): void {
+    if (this.disposed) return;
+    switch (cue) {
+      case 'dice_roll':
+        this.dice?.triggerRollAnimation();
+        this.impulseY = -0.025;
+        break;
+      case 'reroll':
+        this.cockpit?.triggerRerollPress();
+        this.dice?.triggerRollAnimation();
+        this.impulseY = -0.03;
+        break;
+      case 'place_die':
+        this.impulseY = -0.018;
+        break;
+      case 'switch_click':
+        this.impulseY = -0.012;
+        break;
+      case 'radio_clear':
+        this.world?.triggerRadioClearEffect();
+        break;
+      case 'engine_move':
+        this.impulseZ = 0.055;
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.016);
+        break;
+      case 'axis_warn':
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.035);
+        break;
+      case 'victory':
+        this.impulseY = -0.075;
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.024);
+        break;
+      case 'crash':
+        this.impulseY = -0.14;
+        this.shakeIntensity = 0.14;
+        break;
+      default:
+        break;
+    }
+  }
+
+  public resize(): void {
+    if (this.disposed || !this.renderer || !this.camera) return;
+    const width = Math.max(1, this.container.clientWidth || window.innerWidth || 1280);
+    const height = Math.max(1, this.container.clientHeight || window.innerHeight || 800);
+
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(width, height, false);
+
+    if (this.composer) {
+      this.composer.setPixelRatio(dpr);
+      this.composer.setSize(width, height);
+    }
+    if (this.bloomPass) {
+      this.bloomPass.setSize(width, height);
+    }
+  }
+
+  private readonly handleWindowResize = (): void => {
+    this.resize();
+  };
+
+  private updateRayFromEvent(ev: PointerEvent): boolean {
+    if (!this.renderer || !this.camera) return false;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+
+    const nx = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+    const ny = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+    this.pointerNdcX = Math.max(-1, Math.min(1, nx));
+    this.pointerNdcY = Math.max(-1, Math.min(1, ny));
+    this.pointerVec.set(this.pointerNdcX, this.pointerNdcY);
+    this.raycaster.setFromCamera(this.pointerVec, this.camera);
+    return true;
+  }
+
+  private hitTest(): {
+    kind: 'die' | 'slot' | 'reroll';
+    dieId?: string;
+    slotId?: SlotId;
+  } | null {
+    if (!this.cockpit || !this.dice) return null;
+
+    // Prioritize clickable tray dice first so foreground dice are effortless to pick
+    const dieHits = this.raycaster.intersectObjects(this.dice.interactiveMeshes, false);
+    for (const hit of dieHits) {
+      const data = hit.object.userData as { kind?: string; dieId?: string; selectable?: boolean };
+      if (data.kind === 'die' && data.selectable && data.dieId) {
+        return { kind: 'die', dieId: data.dieId };
+      }
+    }
+
+    // Next check all 20 cockpit slots + Reroll pushbutton
+    const cockpitHits = this.raycaster.intersectObjects(this.cockpit.interactiveMeshes, false);
+    for (const hit of cockpitHits) {
+      const data = hit.object.userData as { kind?: string; slotId?: SlotId };
+      if (data.kind === 'slot' && data.slotId) {
+        return { kind: 'slot', slotId: data.slotId };
+      }
+      if (data.kind === 'reroll') {
+        return { kind: 'reroll' };
+      }
+    }
+
+    return null;
+  }
+
+  private readonly handlePointerMove = (ev: PointerEvent): void => {
+    if (!this.updateRayFromEvent(ev) || !this.renderer) return;
+
+    const gs = this.viewState.gameState;
+    const isPlaying = Boolean(gs && gs.phase !== 'lobby');
+    const hit = isPlaying ? this.hitTest() : null;
+
+    const nextDieId = hit?.kind === 'die' ? (hit.dieId ?? null) : null;
+    const nextSlotId = hit?.kind === 'slot' ? (hit.slotId ?? null) : null;
+    const nextReroll = hit?.kind === 'reroll';
+
+    if (nextDieId !== this.hoveredDieId) {
+      this.hoveredDieId = nextDieId;
+      this.dice?.setHoveredDie(nextDieId);
+    }
+
+    if (nextReroll !== this.hoveredReroll) {
+      this.hoveredReroll = nextReroll;
+      this.cockpit?.setRerollHovered(nextReroll);
+    }
+
+    if (nextSlotId) {
+      this.hoveredSlotId = nextSlotId;
+      this.cockpit?.setHoveredSlot(nextSlotId);
+      this.callbacks.onHoverSlot?.({
+        slotId: nextSlotId,
+        screenX: ev.clientX,
+        screenY: ev.clientY,
+      });
+    } else if (this.hoveredSlotId !== null) {
+      this.hoveredSlotId = null;
+      this.cockpit?.setHoveredSlot(null);
+      this.callbacks.onHoverSlot?.(null);
+    }
+
+    const canReroll = Boolean(gs && gs.phase === 'placement' && gs.rerollTokens > 0);
+    const isLegalSlot = Boolean(nextSlotId && this.viewState.legalSlots.includes(nextSlotId));
+    const interactiveCursor = Boolean(nextDieId || isLegalSlot || (nextReroll && canReroll));
+    this.renderer.domElement.style.cursor = interactiveCursor ? 'pointer' : 'default';
+  };
+
+  private readonly handlePointerDown = (ev: PointerEvent): void => {
+    if (ev.button !== 0) return;
+    this.pointerDownPos = { x: ev.clientX, y: ev.clientY };
+  };
+
+  private readonly handlePointerUp = (ev: PointerEvent): void => {
+    if (ev.button !== 0 || !this.pointerDownPos) return;
+    const dx = ev.clientX - this.pointerDownPos.x;
+    const dy = ev.clientY - this.pointerDownPos.y;
+    this.pointerDownPos = null;
+    if (dx * dx + dy * dy > 144) return; // ignore drags > 12px
+
+    const gs = this.viewState.gameState;
+    if (!gs || gs.phase === 'lobby') return;
+    if (!this.updateRayFromEvent(ev)) return;
+
+    const hit = this.hitTest();
+    if (!hit) return;
+
+    if (hit.kind === 'die' && hit.dieId) {
+      this.callbacks.onSelectDie?.(hit.dieId);
+    } else if (hit.kind === 'slot' && hit.slotId) {
+      this.callbacks.onClickSlot?.(hit.slotId);
+    } else if (hit.kind === 'reroll') {
+      if (gs.phase === 'placement' && gs.rerollTokens > 0) {
+        this.cockpit?.triggerRerollPress();
+        this.callbacks.onClickReroll?.();
+      }
+    }
+  };
+
+  private readonly handlePointerLeave = (): void => {
+    this.pointerDownPos = null;
+    if (this.hoveredDieId !== null) {
+      this.hoveredDieId = null;
+      this.dice?.setHoveredDie(null);
+    }
+    if (this.hoveredReroll) {
+      this.hoveredReroll = false;
+      this.cockpit?.setRerollHovered(false);
+    }
+    if (this.hoveredSlotId !== null) {
+      this.hoveredSlotId = null;
+      this.cockpit?.setHoveredSlot(null);
+      this.callbacks.onHoverSlot?.(null);
+    }
+    if (this.renderer) {
+      this.renderer.domElement.style.cursor = 'default';
+    }
+  };
+
+  private readonly animate = (now: number): void => {
+    if (this.disposed) return;
+    this.rafId = requestAnimationFrame(this.animate);
+
+    const rawDt = (now - this.lastFrameTime) / 1000;
+    this.lastFrameTime = now;
+    const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
+    this.elapsed += dt;
+
+    // 1. Update World, Cockpit Console, and 3D Dice
+    this.world?.update(dt, this.elapsed);
+    this.cockpit?.update(dt, this.elapsed);
+    this.dice?.update(dt, this.elapsed);
+
+    // 2. Smooth exponentially-damped Camera Presets + Parallax + Lobby Cruise + Impulses
+    const gs = this.viewState.gameState;
+    const isLobby = !gs || gs.phase === 'lobby';
+    const camDamp = 1 - Math.exp(-dt / 0.24);
+    const ptrDamp = 1 - Math.exp(-dt / 0.18);
+
+    this.smoothPointerX = THREE.MathUtils.lerp(this.smoothPointerX, this.pointerNdcX, ptrDamp);
+    this.smoothPointerY = THREE.MathUtils.lerp(this.smoothPointerY, this.pointerNdcY, ptrDamp);
+
+    this.camPos.lerp(this.desiredCamPos, camDamp);
+    this.camTarget.lerp(this.desiredCamTarget, camDamp);
+    this.currentFov = THREE.MathUtils.lerp(this.currentFov, this.desiredFov, camDamp);
+
+    // Decay tactile camera impulses & turbulence shake
+    const impDecay = Math.exp(-dt / 0.14);
+    this.impulseY *= impDecay;
+    this.impulseZ *= impDecay;
+    this.shakeIntensity *= Math.exp(-dt / 0.25);
+
+    const parallaxScale = this.cameraPreset === 'console' ? 0.35 : 1.0;
+    const lobbySwayX = isLobby ? Math.sin(this.elapsed * 0.28) * 0.16 : 0;
+    const lobbySwayY = isLobby ? Math.cos(this.elapsed * 0.36) * 0.04 : 0;
+    const flightBreathing = isLobby ? 0 : Math.sin(this.elapsed * 1.15) * 0.004;
+
+    const shakeX =
+      this.shakeIntensity > 0.001
+        ? (Math.sin(this.elapsed * 53) * 0.6 + Math.cos(this.elapsed * 79) * 0.4) * this.shakeIntensity
+        : 0;
+    const shakeY =
+      this.shakeIntensity > 0.001
+        ? (Math.cos(this.elapsed * 61) * 0.6 + Math.sin(this.elapsed * 43) * 0.4) * this.shakeIntensity
+        : 0;
+
+    if (this.camera) {
+      if (Math.abs(this.camera.fov - this.currentFov) > 0.02) {
+        this.camera.fov = this.currentFov;
+        this.camera.updateProjectionMatrix();
+      }
+      this.camera.position.set(
+        this.camPos.x + this.smoothPointerX * 0.065 * parallaxScale + lobbySwayX + shakeX,
+        this.camPos.y + this.smoothPointerY * 0.032 * parallaxScale + lobbySwayY + flightBreathing + this.impulseY + shakeY,
+        this.camPos.z + this.impulseZ
+      );
+      this.camera.lookAt(
+        this.camTarget.x + this.smoothPointerX * 0.03 * parallaxScale + lobbySwayX * 0.35,
+        this.camTarget.y + this.smoothPointerY * 0.02 * parallaxScale,
+        this.camTarget.z
+      );
+    }
+
+    // 3. Emergency red cockpit strobe & screen vignette warning pulse when |axis| >= 2 or crashed
+    const inDanger = Boolean(
+      gs && gs.phase !== 'lobby' && (Math.abs(gs.axis) >= 2 || gs.phase === 'lost')
+    );
+    const dangerPulse = inDanger ? 0.55 + 0.45 * Math.sin(this.elapsed * 8.5) : 0;
+    this.dangerLevel = THREE.MathUtils.lerp(
+      this.dangerLevel,
+      inDanger ? (gs?.phase === 'lost' ? 1.0 : 0.72) * dangerPulse : 0,
+      1 - Math.exp(-dt / 0.16)
+    );
+
+    if (this.emergencyLight) {
+      this.emergencyLight.intensity = this.dangerLevel * 3.8;
+    }
+    if (this.gradePass) {
+      this.gradePass.uniforms.uDangerPulse.value = this.dangerLevel;
+      this.gradePass.uniforms.uTime.value = this.elapsed;
+    }
+
+    // 4. Render frame (HDR Composer or direct forward fallback)
+    if (this.composer) {
+      this.composer.render();
+    } else if (this.renderer && this.scene && this.camera) {
+      this.renderer.render(this.scene, this.camera);
+    }
+  };
+
+  public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+
+    window.removeEventListener('resize', this.handleWindowResize);
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+
+    if (this.renderer) {
+      const canvas = this.renderer.domElement;
+      canvas.removeEventListener('pointermove', this.handlePointerMove);
+      canvas.removeEventListener('pointerdown', this.handlePointerDown);
+      canvas.removeEventListener('pointerup', this.handlePointerUp);
+      canvas.removeEventListener('pointerleave', this.handlePointerLeave);
+      if (canvas.parentElement === this.container) {
+        this.container.removeChild(canvas);
+      }
+    }
+
+    this.callbacks.onHoverSlot?.(null);
+
+    this.dice?.dispose();
+    this.cockpit?.dispose();
+    this.world?.dispose();
+    this.textures?.dispose();
+
+    this.envRT?.dispose();
+    this.pmremGenerator?.dispose();
+    this.composer?.dispose();
+    this.composerTarget?.dispose();
+    this.renderer?.dispose();
+
+    this.dice = null;
+    this.cockpit = null;
+    this.world = null;
+    this.textures = null;
+    this.envRT = null;
+    this.pmremGenerator = null;
+    this.composer = null;
+    this.composerTarget = null;
+    this.renderer = null;
+    this.scene = null;
+    this.camera = null;
+  }
+}

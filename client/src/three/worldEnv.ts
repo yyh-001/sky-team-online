@@ -1,0 +1,1273 @@
+import * as THREE from 'three';
+import type { AirportScenario, ClientGameState } from '../../../shared/types';
+import type { CockpitTextureBank } from './textures';
+
+interface AirportAtmosphere {
+  topColor: THREE.Color;
+  midColor: THREE.Color;
+  horizonColor: THREE.Color;
+  groundColor: THREE.Color;
+  sunColor: THREE.Color;
+  sunDirection: THREE.Vector3;
+  cloudTint: THREE.Color;
+  fogColor: THREE.Color;
+  terrainColor: THREE.Color;
+  peakColor: THREE.Color;
+  waterMode: boolean;
+  aurora: boolean;
+  snowIntensity: number;
+  fuji: boolean;
+  valleyRidges: boolean;
+  cityGlow: boolean;
+}
+
+const ATMOSPHERES: Record<string, AirportAtmosphere> = {
+  yul: {
+    topColor: new THREE.Color('#0c2348'),
+    midColor: new THREE.Color('#1d568f'),
+    horizonColor: new THREE.Color('#f4a97a'),
+    groundColor: new THREE.Color('#1d2e42'),
+    sunColor: new THREE.Color('#ffd6a5'),
+    sunDirection: new THREE.Vector3(-0.35, 0.16, -0.92).normalize(),
+    cloudTint: new THREE.Color('#ffe5d4'),
+    fogColor: new THREE.Color('#3b4e6b'),
+    terrainColor: new THREE.Color('#334a62'),
+    peakColor: new THREE.Color('#d7e6f5'),
+    waterMode: false,
+    aurora: false,
+    snowIntensity: 0.35,
+    fuji: false,
+    valleyRidges: false,
+    cityGlow: true,
+  },
+  lhr: {
+    topColor: new THREE.Color('#161636'),
+    midColor: new THREE.Color('#44345c'),
+    horizonColor: new THREE.Color('#e08a58'),
+    groundColor: new THREE.Color('#171a26'),
+    sunColor: new THREE.Color('#ffb870'),
+    sunDirection: new THREE.Vector3(0.28, 0.12, -0.95).normalize(),
+    cloudTint: new THREE.Color('#e8c3b0'),
+    fogColor: new THREE.Color('#473b54'),
+    terrainColor: new THREE.Color('#1e2430'),
+    peakColor: new THREE.Color('#3a4254'),
+    waterMode: false,
+    aurora: false,
+    snowIntensity: 0.0,
+    fuji: false,
+    valleyRidges: false,
+    cityGlow: true,
+  },
+  hnd: {
+    topColor: new THREE.Color('#06122c'),
+    midColor: new THREE.Color('#13366d'),
+    horizonColor: new THREE.Color('#f2746b'),
+    groundColor: new THREE.Color('#09192e'),
+    sunColor: new THREE.Color('#ff9d78'),
+    sunDirection: new THREE.Vector3(-0.22, 0.1, -0.97).normalize(),
+    cloudTint: new THREE.Color('#ffc4b8'),
+    fogColor: new THREE.Color('#1e3254'),
+    terrainColor: new THREE.Color('#11243f'),
+    peakColor: new THREE.Color('#dce8f7'),
+    waterMode: true,
+    aurora: false,
+    snowIntensity: 0.0,
+    fuji: true,
+    valleyRidges: false,
+    cityGlow: true,
+  },
+  osl: {
+    topColor: new THREE.Color('#081b33'),
+    midColor: new THREE.Color('#1d4b6e'),
+    horizonColor: new THREE.Color('#9cd1d9'),
+    groundColor: new THREE.Color('#112233'),
+    sunColor: new THREE.Color('#c8f0f7'),
+    sunDirection: new THREE.Vector3(0.42, 0.14, -0.89).normalize(),
+    cloudTint: new THREE.Color('#cfe8f5'),
+    fogColor: new THREE.Color('#27475e'),
+    terrainColor: new THREE.Color('#1a3044'),
+    peakColor: new THREE.Color('#dbeafe'),
+    waterMode: true,
+    aurora: false,
+    snowIntensity: 0.2,
+    fuji: false,
+    valleyRidges: true,
+    cityGlow: false,
+  },
+  kef: {
+    topColor: new THREE.Color('#030a1a'),
+    midColor: new THREE.Color('#0c2740'),
+    horizonColor: new THREE.Color('#328f8b'),
+    groundColor: new THREE.Color('#0c1b29'),
+    sunColor: new THREE.Color('#6ee7b7'),
+    sunDirection: new THREE.Vector3(-0.15, 0.25, -0.95).normalize(),
+    cloudTint: new THREE.Color('#8ecae6'),
+    fogColor: new THREE.Color('#113344'),
+    terrainColor: new THREE.Color('#1e384b'),
+    peakColor: new THREE.Color('#e0f2fe'),
+    waterMode: true,
+    aurora: true,
+    snowIntensity: 0.9,
+    fuji: false,
+    valleyRidges: false,
+    cityGlow: false,
+  },
+  pbh: {
+    topColor: new THREE.Color('#0a2458'),
+    midColor: new THREE.Color('#2864a8'),
+    horizonColor: new THREE.Color('#f6b76b'),
+    groundColor: new THREE.Color('#24222b'),
+    sunColor: new THREE.Color('#ffe094'),
+    sunDirection: new THREE.Vector3(0.2, 0.22, -0.95).normalize(),
+    cloudTint: new THREE.Color('#ffecd1'),
+    fogColor: new THREE.Color('#4a5f80'),
+    terrainColor: new THREE.Color('#333e52'),
+    peakColor: new THREE.Color('#f8fafc'),
+    waterMode: false,
+    aurora: false,
+    snowIntensity: 0.25,
+    fuji: false,
+    valleyRidges: true,
+    cityGlow: false,
+  },
+};
+
+interface TrafficPlaneInstance {
+  group: THREE.Group;
+  strobeSprite: THREE.Sprite;
+  active: boolean;
+  clearing: boolean;
+  clearElapsed: number;
+  clearDir: number; // -1 left, +1 right
+  targetPos: THREE.Vector3;
+  basePhase: number;
+}
+
+interface CloudInstance {
+  sprite: THREE.Sprite;
+  speedMul: number;
+  baseX: number;
+  baseY: number;
+  z: number;
+}
+
+export class WorldEnvironment {
+  public readonly root = new THREE.Group();
+  private readonly bankGroup = new THREE.Group();
+
+  private readonly skyMaterial: THREE.ShaderMaterial;
+  private readonly skyUniforms: {
+    uTopColor: { value: THREE.Color };
+    uMidColor: { value: THREE.Color };
+    uHorizonColor: { value: THREE.Color };
+    uGroundColor: { value: THREE.Color };
+    uSunColor: { value: THREE.Color };
+    uSunDir: { value: THREE.Vector3 };
+    uEmergencyTint: { value: number };
+    uTime: { value: number };
+    uSunDiskAmp: { value: number };
+  };
+  private readonly skyCaptureScene: THREE.Scene;
+  private readonly skyCaptureMesh: THREE.Mesh;
+
+  private readonly groundMat: THREE.MeshStandardMaterial;
+  private readonly ridgeGroup = new THREE.Group();
+  private readonly ridgeMaterials: THREE.ShaderMaterial[] = [];
+  private readonly fujiGroup = new THREE.Group();
+  private readonly auroraGroup = new THREE.Group();
+  private readonly auroraMaterials: THREE.ShaderMaterial[] = [];
+  private readonly cityLightsGroup = new THREE.Group();
+
+  private readonly runwayGroup = new THREE.Group();
+  private readonly rabbitSprites: THREE.Sprite[] = [];
+  private readonly papiSprites: THREE.Sprite[] = [];
+
+  private readonly clouds: CloudInstance[] = [];
+  private readonly cloudMaterials: THREE.SpriteMaterial[] = [];
+
+  private readonly trafficPool: TrafficPlaneInstance[] = [];
+  private lastTrafficKey = '';
+
+  // Weather / wind / snow particles
+  private readonly weatherPoints: THREE.Points;
+  private readonly weatherGeo: THREE.BufferGeometry;
+  private readonly weatherMat: THREE.PointsMaterial;
+  private readonly weatherPositions: Float32Array;
+  private readonly weatherCount = 320;
+
+  private readonly geometries: THREE.BufferGeometry[] = [];
+  private readonly materials: THREE.Material[] = [];
+
+  // Target animated values
+  private targetAtmosphere: AirportAtmosphere = ATMOSPHERES.yul;
+  private targetAxis = 0;
+  private currentBankRad = 0;
+  private targetRunwayZ = -56;
+  private targetRunwayY = -6.8;
+  private currentRunwayZ = -56;
+  private currentRunwayY = -6.8;
+  private targetPitchRad = 0.015;
+  private currentPitchRad = 0.015;
+  private flightSpeed = 1.0;
+  private currentWind = 0;
+  private isIceMode = false;
+  private isCrashed = false;
+  private isWon = false;
+  private emergencyTint = 0;
+
+  constructor(private readonly textures: CockpitTextureBank) {
+    this.root.add(this.bankGroup);
+
+    // 1. Procedural GLSL Sky Dome (Mie sun aureole + domain-warped FBM cloud deck + aerial haze)
+    const initialAtmo = ATMOSPHERES.yul;
+    this.skyUniforms = {
+      uTopColor: { value: initialAtmo.topColor.clone() },
+      uMidColor: { value: initialAtmo.midColor.clone() },
+      uHorizonColor: { value: initialAtmo.horizonColor.clone() },
+      uGroundColor: { value: initialAtmo.groundColor.clone() },
+      uSunColor: { value: initialAtmo.sunColor.clone() },
+      uSunDir: { value: initialAtmo.sunDirection.clone() },
+      uEmergencyTint: { value: 0 },
+      uTime: { value: 0 },
+      uSunDiskAmp: { value: 1.0 },
+    };
+
+    this.skyMaterial = this.trackMat(
+      new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        depthWrite: false,
+        uniforms: this.skyUniforms,
+        vertexShader: `
+          varying vec3 vWorldDir;
+          void main() {
+            vWorldDir = normalize(position);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uTopColor;
+          uniform vec3 uMidColor;
+          uniform vec3 uHorizonColor;
+          uniform vec3 uGroundColor;
+          uniform vec3 uSunColor;
+          uniform vec3 uSunDir;
+          uniform float uEmergencyTint;
+          uniform float uTime;
+          uniform float uSunDiskAmp;
+          varying vec3 vWorldDir;
+
+          float hash21(vec2 p) {
+            p = fract(p * vec2(123.34, 456.21));
+            p += dot(p, p + 45.32);
+            return fract(p.x * p.y);
+          }
+
+          float vnoise(vec2 p) {
+            vec2 i = floor(p);
+            vec2 f = fract(p);
+            f = f * f * (3.0 - 2.0 * f);
+            float a = hash21(i);
+            float b = hash21(i + vec2(1.0, 0.0));
+            float c = hash21(i + vec2(0.0, 1.0));
+            float d = hash21(i + vec2(1.0, 1.0));
+            return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+          }
+
+          float fbm(vec2 p) {
+            float v = 0.0;
+            float amp = 0.52;
+            mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
+            for (int i = 0; i < 4; i++) {
+              v += amp * vnoise(p);
+              p = rot * p * 2.04 + vec2(1.7, 9.2);
+              amp *= 0.5;
+            }
+            return v;
+          }
+
+          void main() {
+            vec3 dir = normalize(vWorldDir);
+            vec3 sunDir = normalize(uSunDir);
+            float h = dir.y;
+            float sunDot = max(dot(dir, sunDir), 0.0);
+
+            // Base sky gradient with directional warm horizon scatter
+            vec3 col;
+            if (h >= 0.0) {
+              float t1 = smoothstep(0.0, 0.20, h);
+              float t2 = smoothstep(0.14, 0.72, h);
+              col = mix(uHorizonColor, uMidColor, t1);
+              col = mix(col, uTopColor, t2);
+            } else {
+              float tg = smoothstep(0.0, -0.26, h);
+              col = mix(uHorizonColor * 0.78, uGroundColor, tg);
+            }
+
+            // Directional horizon Mie scatter + multi-lobe solar aureole
+            float horizonBand = exp(-abs(h) * 11.0);
+            col += uSunColor * horizonBand * (0.20 + 0.42 * pow(sunDot, 3.0));
+            float mieBroad = pow(sunDot, 8.0) * (0.18 + 0.16 * uSunDiskAmp);
+            float mieTight = pow(sunDot, 64.0) * 0.58 * uSunDiskAmp;
+            float mieCore = pow(sunDot, 600.0) * 1.35 * uSunDiskAmp;
+            float sunDisc = smoothstep(0.9972, 0.9993, sunDot) * 2.6 * uSunDiskAmp;
+            col += uSunColor * (mieBroad + mieTight + mieCore + sunDisc);
+
+            // Domain-warped procedural FBM high-altitude cloud deck with underside self-shadow & lit rims
+            if (h > 0.012) {
+              vec2 uv = dir.xz / (h + 0.10) * 0.46;
+              vec2 drift = vec2(uTime * 0.011, uTime * 0.018);
+              vec2 warp = vec2(fbm(uv * 1.1 + drift), fbm(uv * 1.1 - drift + 4.3));
+              float density = fbm(uv + warp * 0.48 + drift * 0.7);
+              float cloudMask = smoothstep(0.46, 0.78, density);
+
+              // Sun-offset sample for realistic cloud underside self-shadow relief
+              vec2 sunStep = sunDir.xz * 0.12;
+              float densityLit = fbm(uv + sunStep + warp * 0.48 + drift * 0.7);
+              float relief = clamp((density - densityLit) * 2.8 + 0.48, 0.0, 1.0);
+
+              vec3 cloudDark = mix(uTopColor * 0.72, uMidColor * 0.85, 0.55);
+              vec3 cloudBright = mix(uHorizonColor * 1.12, uSunColor * 1.35, 0.52);
+              vec3 cloudCol = mix(cloudDark, cloudBright, relief);
+
+              // Burning sunlit silver-lining along thin cloud gaps near sun
+              float rim = pow(sunDot, 7.0) * (1.0 - cloudMask * 0.55) * smoothstep(0.36, 0.62, density);
+              cloudCol += uSunColor * rim * 0.85;
+
+              float horizonFade = smoothstep(0.012, 0.14, h);
+              col = mix(col, cloudCol, cloudMask * horizonFade * 0.72);
+            }
+
+            // Exponential aerial perspective haze hugging the horizon
+            float aerialHaze = exp(-max(h, 0.0) * 11.0) * smoothstep(-0.08, 0.02, h);
+            col = mix(col, mix(uHorizonColor, uSunColor, 0.25), aerialHaze * 0.34);
+
+            // Subtle emergency crimson atmospheric wash on crash
+            col = mix(col, vec3(0.48, 0.05, 0.04), clamp(uEmergencyTint, 0.0, 0.65));
+
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+      })
+    );
+
+    const skyGeo = this.trackGeo(new THREE.SphereGeometry(210, 32, 24));
+    const skyMesh = new THREE.Mesh(skyGeo, this.skyMaterial);
+    skyMesh.renderOrder = -10;
+    this.bankGroup.add(skyMesh);
+
+    // Lightweight offscreen sky-only scene for firefly-free PMREM IBL capture
+    this.skyCaptureScene = new THREE.Scene();
+    this.skyCaptureMesh = new THREE.Mesh(skyGeo, this.skyMaterial);
+    this.skyCaptureScene.add(this.skyCaptureMesh);
+
+    // 2. Vast Horizon Ground / Sea Plane
+    this.groundMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: initialAtmo.groundColor.clone(),
+        roughness: 0.85,
+        metalness: 0.15,
+      })
+    );
+    const groundGeo = this.trackGeo(new THREE.PlaneGeometry(420, 420));
+    const groundMesh = new THREE.Mesh(groundGeo, this.groundMat);
+    groundMesh.rotation.x = -Math.PI / 2;
+    groundMesh.position.set(0, -14.5, -100);
+    this.bankGroup.add(groundMesh);
+
+    // 3. Organic Multi-Layer Mountain Silhouette Ridges (visible ONLY on OSL / PBH)
+    this.buildRidges(initialAtmo);
+    this.ridgeGroup.visible = initialAtmo.valleyRidges;
+    this.bankGroup.add(this.ridgeGroup);
+
+    // 4. Distant Mt. Fuji Silhouette (for Tokyo Haneda HND)
+    this.buildFuji();
+    this.bankGroup.add(this.fujiGroup);
+
+    // 5. Animated Aurora Borealis Curtains (for Reykjavik KEF)
+    this.buildAurora();
+    this.bankGroup.add(this.auroraGroup);
+
+    // 6. Distant City Lights Clusters (YUL, LHR, HND)
+    this.buildCityLights();
+    this.bankGroup.add(this.cityLightsGroup);
+
+    // 7. 3D Illuminated Runway & Approach Lights
+    this.buildRunway();
+    this.bankGroup.add(this.runwayGroup);
+
+    // 8. Multi-layer Streaming Clouds
+    this.buildClouds();
+
+    // 9. Pooled 3D Traffic Aircraft Models
+    this.buildTrafficPool();
+
+    // 10. Weather / Wind / Snow Particle Streaks
+    this.weatherPositions = new Float32Array(this.weatherCount * 3);
+    for (let i = 0; i < this.weatherCount; i++) {
+      this.weatherPositions[i * 3] = (Math.random() - 0.5) * 32;
+      this.weatherPositions[i * 3 + 1] = -2 + Math.random() * 14;
+      this.weatherPositions[i * 3 + 2] = -4 - Math.random() * 65;
+    }
+    this.weatherGeo = this.trackGeo(new THREE.BufferGeometry());
+    this.weatherGeo.setAttribute('position', new THREE.BufferAttribute(this.weatherPositions, 3));
+    this.weatherMat = this.trackMat(
+      new THREE.PointsMaterial({
+        color: '#e0f2fe',
+        size: 0.16,
+        transparent: true,
+        opacity: 0.0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    this.weatherPoints = new THREE.Points(this.weatherGeo, this.weatherMat);
+    this.bankGroup.add(this.weatherPoints);
+  }
+
+  private trackGeo<T extends THREE.BufferGeometry>(g: T): T {
+    this.geometries.push(g);
+    return g;
+  }
+
+  private trackMat<T extends THREE.Material>(m: T): T {
+    this.materials.push(m);
+    return m;
+  }
+
+  private buildRidges(initialAtmo: AirportAtmosphere): void {
+    // 3 staggered depth layers of sculpted organic mountain range silhouettes flanking the approach valley
+    const layers = [
+      { z: -96, width: 220, maxH: 23, valleyHalfW: 26, seed: 1.1, haze: 0.22 },
+      { z: -134, width: 280, maxH: 31, valleyHalfW: 20, seed: 2.7, haze: 0.44 },
+      { z: -172, width: 340, maxH: 38, valleyHalfW: 11, seed: 4.3, haze: 0.66 },
+    ];
+
+    const fbm1d = (x: number, seed: number): number => {
+      let sum = 0;
+      let amp = 0.52;
+      let freq = 0.022;
+      for (let o = 0; o < 5; o++) {
+        const wave = Math.sin(x * freq + seed * (o + 1) * 1.93) * 0.6 + Math.cos(x * freq * 1.63 - seed * 0.7) * 0.4;
+        // Ridged multifractal peak shaping for authentic alpine crags
+        const ridge = 1.0 - Math.abs(wave);
+        sum += ridge * ridge * amp;
+        freq *= 2.08;
+        amp *= 0.48;
+      }
+      return sum;
+    };
+
+    for (const layer of layers) {
+      const segX = 140;
+      const segY = 10;
+      const geo = this.trackGeo(new THREE.PlaneGeometry(layer.width, layer.maxH, segX, segY));
+      const pos = geo.attributes.position as THREE.BufferAttribute;
+
+      for (let i = 0; i < pos.count; i++) {
+        const vx = pos.getX(i);
+        const vy = pos.getY(i);
+        // Normalize vertical coordinate: 0 at bottom base, 1 at top ridge crest
+        const yNorm = (vy + layer.maxH * 0.5) / layer.maxH;
+
+        // Carve an open central valley glide-slope corridor for the runway approach
+        const distCenter = Math.abs(vx);
+        const valleyMask = THREE.MathUtils.smoothstep(distCenter, layer.valleyHalfW * 0.45, layer.valleyHalfW * 1.9);
+        const edgeFade = 1.0 - THREE.MathUtils.smoothstep(distCenter, layer.width * 0.36, layer.width * 0.5);
+        const ridgeProfile = (0.28 + fbm1d(vx, layer.seed) * 0.88) * (0.14 + 0.86 * valleyMask) * edgeFade;
+
+        const targetY = -14.8 + yNorm * ridgeProfile * layer.maxH;
+        // Subtle 3D depth undulation so ridges feel sculptural, never flat cardboard
+        const targetZ = Math.sin(vx * 0.035 + layer.seed) * 6.5 * yNorm;
+        pos.setXYZ(i, vx, targetY, targetZ);
+      }
+      geo.computeVertexNormals();
+
+      const mat = this.trackMat(
+        new THREE.ShaderMaterial({
+          transparent: true,
+          depthWrite: true,
+          uniforms: {
+            uBaseColor: { value: initialAtmo.terrainColor.clone() },
+            uPeakColor: { value: initialAtmo.peakColor.clone() },
+            uHazeColor: { value: initialAtmo.horizonColor.clone() },
+            uSunColor: { value: initialAtmo.sunColor.clone() },
+            uSunDir: { value: initialAtmo.sunDirection.clone() },
+            uHazeAmt: { value: layer.haze },
+          },
+          vertexShader: `
+            varying vec3 vNormalW;
+            varying vec2 vUv;
+            varying float vWorldY;
+            void main() {
+              vUv = uv;
+              vec4 worldPos = modelMatrix * vec4(position, 1.0);
+              vWorldY = worldPos.y;
+              vNormalW = normalize(mat3(modelMatrix) * normal);
+              gl_Position = projectionMatrix * viewMatrix * worldPos;
+            }
+          `,
+          fragmentShader: `
+            uniform vec3 uBaseColor;
+            uniform vec3 uPeakColor;
+            uniform vec3 uHazeColor;
+            uniform vec3 uSunColor;
+            uniform vec3 uSunDir;
+            uniform float uHazeAmt;
+            varying vec3 vNormalW;
+            varying vec2 vUv;
+            varying float vWorldY;
+
+            void main() {
+              float elev = clamp((vWorldY + 14.5) / 28.0, 0.0, 1.0);
+              float sunLit = clamp(dot(normalize(vNormalW), normalize(uSunDir)) * 0.65 + 0.45, 0.22, 1.0);
+
+              // Organic alpine snowline transitioning smoothly near upper ridge crests
+              float snowLine = smoothstep(0.54, 0.84, elev + (vUv.y - 0.5) * 0.25);
+              vec3 rockCol = uBaseColor * (0.65 + 0.55 * sunLit);
+              vec3 snowCol = mix(uPeakColor, uSunColor, 0.24) * (0.78 + 0.32 * sunLit);
+              vec3 col = mix(rockCol, snowCol, snowLine);
+
+              // Mist/valley haze blending smoothly toward horizon
+              float valleyFog = smoothstep(0.38, 0.0, vUv.y) * 0.45;
+              col = mix(col, uHazeColor, clamp(uHazeAmt + valleyFog, 0.0, 0.86));
+
+              // Soft alpha feather at lateral ends so ranges vanish cleanly into horizon
+              float sideAlpha = smoothstep(0.0, 0.08, vUv.x) * smoothstep(1.0, 0.92, vUv.x);
+              gl_FragColor = vec4(col, sideAlpha);
+            }
+          `,
+        })
+      );
+
+      this.ridgeMaterials.push(mat);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(0, 0, layer.z);
+      this.ridgeGroup.add(mesh);
+    }
+  }
+
+  private buildFuji(): void {
+    // Authentic graceful concave volcanic slope silhouette of Mt. Fuji using smooth LatheGeometry
+    const points: THREE.Vector2[] = [];
+    const steps = 20;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps; // 0 = base, 1 = summit caldera
+      const radius = 5.6 + Math.pow(1 - t, 1.65) * 44.0;
+      const y = t * 23.5;
+      points.push(new THREE.Vector2(radius, y));
+    }
+    const fujiGeo = this.trackGeo(new THREE.LatheGeometry(points, 48));
+    const fujiMat = this.trackMat(
+      new THREE.ShaderMaterial({
+        uniforms: {
+          uBaseColor: { value: new THREE.Color('#132342') },
+          uSnowColor: { value: new THREE.Color('#f1f5f9') },
+          uHazeColor: { value: new THREE.Color('#e07c74') },
+        },
+        vertexShader: `
+          varying float vY;
+          varying vec3 vPos;
+          void main() {
+            vY = position.y;
+            vPos = position;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uBaseColor;
+          uniform vec3 uSnowColor;
+          uniform vec3 uHazeColor;
+          varying float vY;
+          varying vec3 vPos;
+          void main() {
+            float angle = atan(vPos.z, vPos.x);
+            float snowEdge = 15.6 + sin(angle * 7.0) * 1.15 + cos(angle * 13.0) * 0.55;
+            float snow = smoothstep(snowEdge - 1.2, snowEdge + 1.4, vY);
+            vec3 col = mix(uBaseColor, uSnowColor * vec3(1.0, 0.94, 0.92), snow);
+            float baseHaze = smoothstep(9.0, 0.0, vY) * 0.55;
+            col = mix(col, uHazeColor, 0.26 + baseHaze);
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+      })
+    );
+
+    const fujiMesh = new THREE.Mesh(fujiGeo, fujiMat);
+    this.fujiGroup.add(fujiMesh);
+    this.fujiGroup.position.set(-48, -14.2, -162);
+    this.fujiGroup.visible = false;
+  }
+
+  private buildAurora(): void {
+    const ribbonGeo = this.trackGeo(new THREE.PlaneGeometry(140, 26, 48, 8));
+    for (let i = 0; i < 2; i++) {
+      const mat = this.trackMat(
+        new THREE.ShaderMaterial({
+          transparent: true,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          uniforms: {
+            uTime: { value: 0 },
+            uOffset: { value: i * 2.4 },
+            uColorA: { value: new THREE.Color(i === 0 ? '#10b981' : '#06b6d4') },
+            uColorB: { value: new THREE.Color(i === 0 ? '#38bdf8' : '#a855f7') },
+          },
+          vertexShader: `
+            uniform float uTime;
+            uniform float uOffset;
+            varying vec2 vUv;
+            void main() {
+              vUv = uv;
+              vec3 pos = position;
+              pos.z += sin(pos.x * 0.06 + uTime * 0.6 + uOffset) * 7.0;
+              pos.y += cos(pos.x * 0.04 - uTime * 0.45 + uOffset) * 2.6;
+              gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+            }
+          `,
+          fragmentShader: `
+            uniform float uTime;
+            uniform float uOffset;
+            uniform vec3 uColorA;
+            uniform vec3 uColorB;
+            varying vec2 vUv;
+            void main() {
+              float vertFade = sin(vUv.y * 3.14159);
+              float horizFade = smoothstep(0.0, 0.2, vUv.x) * smoothstep(1.0, 0.8, vUv.x);
+              float streaks = 0.55 + 0.45 * sin(vUv.x * 38.0 + uTime * 0.8 + uOffset);
+              float alpha = vertFade * vertFade * horizFade * streaks * 0.42;
+              vec3 col = mix(uColorA, uColorB, vUv.y);
+              gl_FragColor = vec4(col, alpha);
+            }
+          `,
+        })
+      );
+      this.auroraMaterials.push(mat);
+      const mesh = new THREE.Mesh(ribbonGeo, mat);
+      mesh.position.set(i === 0 ? -12 : 16, 22 + i * 7, -118 - i * 16);
+      mesh.rotation.y = i === 0 ? 0.12 : -0.14;
+      this.auroraGroup.add(mesh);
+    }
+    this.auroraGroup.visible = false;
+  }
+
+  private buildCityLights(): void {
+    const count = 220;
+    const positions = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
+
+    let seed = 9001;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    const warmA = new THREE.Color('#fde68a');
+    const warmB = new THREE.Color('#fb923c');
+    const cool = new THREE.Color('#bae6fd');
+
+    for (let i = 0; i < count; i++) {
+      const side = rand() > 0.5 ? 1 : -1;
+      const x = side * (12 + rand() * 88);
+      const z = -42 - rand() * 115;
+      const y = -13.8 + rand() * 0.8;
+      positions[i * 3] = x;
+      positions[i * 3 + 1] = y;
+      positions[i * 3 + 2] = z;
+
+      const c = rand() > 0.75 ? cool : rand() > 0.4 ? warmA : warmB;
+      colors[i * 3] = c.r;
+      colors[i * 3 + 1] = c.g;
+      colors[i * 3 + 2] = c.b;
+    }
+
+    const geo = this.trackGeo(new THREE.BufferGeometry());
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const mat = this.trackMat(
+      new THREE.PointsMaterial({
+        size: 1.1,
+        vertexColors: true,
+        map: this.textures.glowSpriteMap,
+        transparent: true,
+        opacity: 0.78,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    this.cityLightsGroup.add(new THREE.Points(geo, mat));
+  }
+
+  private buildRunway(): void {
+    // Runway apron slab
+    const apronGeo = this.trackGeo(new THREE.PlaneGeometry(18, 86));
+    const apronMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#11161f',
+        roughness: 0.95,
+      })
+    );
+    const apron = new THREE.Mesh(apronGeo, apronMat);
+    apron.rotation.x = -Math.PI / 2;
+    apron.position.set(0, -0.05, -24);
+    this.runwayGroup.add(apron);
+
+    // Main runway asphalt strip with markings + real tarmac bump relief
+    const rwyGeo = this.trackGeo(new THREE.PlaneGeometry(6.2, 66));
+    const rwyMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        map: this.textures.runwayMap,
+        bumpMap: this.textures.runwayBump,
+        bumpScale: 0.06,
+        roughness: 0.78,
+        metalness: 0.08,
+      })
+    );
+    const rwy = new THREE.Mesh(rwyGeo, rwyMat);
+    rwy.rotation.x = -Math.PI / 2;
+    rwy.position.set(0, 0, -24);
+    this.runwayGroup.add(rwy);
+
+    const makeLightSprite = (color: string, scale: number, hdrBoost = 2.2): THREE.Sprite => {
+      const c = new THREE.Color(color).multiplyScalar(hdrBoost);
+      const mat = this.trackMat(
+        new THREE.SpriteMaterial({
+          map: this.textures.glowSpriteMap,
+          color: c,
+          transparent: true,
+          opacity: 0.96,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          toneMapped: false,
+        })
+      );
+      const sp = new THREE.Sprite(mat);
+      sp.scale.set(scale, scale, 1);
+      return sp;
+    };
+
+    // Runway Edge Lights (14 pairs)
+    for (let i = 0; i < 14; i++) {
+      const z = 8 - i * 4.8;
+      const color = i >= 11 ? '#fbbf24' : '#fff7ed';
+      const left = makeLightSprite(color, 1.05);
+      left.position.set(-3.35, 0.25, z);
+      const right = makeLightSprite(color, 1.05);
+      right.position.set(3.35, 0.25, z);
+      this.runwayGroup.add(left, right);
+    }
+
+    // Green Threshold Lights across near edge (z = +9.0)
+    for (let i = -3; i <= 3; i++) {
+      const sp = makeLightSprite('#22c55e', 1.15);
+      sp.position.set(i * 0.95, 0.28, 9.0);
+      this.runwayGroup.add(sp);
+    }
+
+    // Centerline lights
+    for (let i = 0; i < 12; i++) {
+      const sp = makeLightSprite('#e0f2fe', 0.72);
+      sp.position.set(0, 0.18, 6 - i * 5.2);
+      this.runwayGroup.add(sp);
+    }
+
+    // Approach Lead-in Rabbit Strobes ahead of threshold (z = +13 .. +33)
+    for (let i = 0; i < 6; i++) {
+      const z = 33 - i * 4.0;
+      const strobe = makeLightSprite('#ffffff', 1.5);
+      strobe.position.set(0, 0.35, z);
+      this.rabbitSprites.push(strobe);
+      this.runwayGroup.add(strobe);
+
+      // Side approach crossbar lights near threshold
+      if (i === 4 || i === 5) {
+        const lBar = makeLightSprite('#ef4444', 1.15);
+        lBar.position.set(-2.3, 0.35, z);
+        const rBar = makeLightSprite('#ef4444', 1.15);
+        rBar.position.set(2.3, 0.35, z);
+        this.runwayGroup.add(lBar, rBar);
+      }
+    }
+
+    // 4-Bulb PAPI Glide Slope Lights on left side of touchdown zone
+    for (let i = 0; i < 4; i++) {
+      const papi = makeLightSprite(i < 2 ? '#ffffff' : '#ef4444', 1.35);
+      papi.position.set(-5.0 - i * 0.85, 0.45, 2.5);
+      this.papiSprites.push(papi);
+      this.runwayGroup.add(papi);
+    }
+
+    this.runwayGroup.position.set(0, this.currentRunwayY, this.currentRunwayZ);
+  }
+
+  private buildClouds(): void {
+    let seed = 2026;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    for (let i = 0; i < 34; i++) {
+      const mat = this.trackMat(
+        new THREE.SpriteMaterial({
+          map: this.textures.cloudSpriteMap,
+          color: '#ffe5d4',
+          transparent: true,
+          opacity: 0.28 + rand() * 0.32,
+          depthWrite: false,
+        })
+      );
+      this.cloudMaterials.push(mat);
+
+      const sprite = new THREE.Sprite(mat);
+      const isSide = rand() > 0.3;
+      const sideSign = rand() > 0.5 ? 1 : -1;
+      const baseX = isSide ? sideSign * (10 + rand() * 48) : (rand() - 0.5) * 38;
+      const baseY = -3 + rand() * 24;
+      const z = -12 - rand() * 135;
+      const scaleW = 14 + rand() * 22;
+      const scaleH = scaleW * (0.42 + rand() * 0.22);
+
+      sprite.position.set(baseX, baseY, z);
+      sprite.scale.set(scaleW, scaleH, 1);
+      this.bankGroup.add(sprite);
+
+      this.clouds.push({
+        sprite,
+        speedMul: 0.65 + rand() * 0.8,
+        baseX,
+        baseY,
+        z,
+      });
+    }
+  }
+
+  private buildTrafficPool(): void {
+    const fuseGeo = this.trackGeo(new THREE.CylinderGeometry(0.11, 0.14, 1.75, 10));
+    const noseGeo = this.trackGeo(new THREE.ConeGeometry(0.11, 0.42, 10));
+    const wingGeo = this.trackGeo(new THREE.BoxGeometry(2.15, 0.04, 0.34));
+    const tailHGeo = this.trackGeo(new THREE.BoxGeometry(0.75, 0.035, 0.22));
+    const tailVGeo = this.trackGeo(new THREE.BoxGeometry(0.05, 0.42, 0.34));
+
+    const bodyMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#e2e8f0',
+        roughness: 0.35,
+        metalness: 0.45,
+        emissive: '#334155',
+        emissiveIntensity: 0.25,
+      })
+    );
+    const tailAccentMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#ef4444',
+        roughness: 0.4,
+        emissive: '#991b1b',
+        emissiveIntensity: 0.35,
+      })
+    );
+
+    const makeNavSprite = (color: string, scale: number) => {
+      const c = new THREE.Color(color).multiplyScalar(2.1);
+      const mat = this.trackMat(
+        new THREE.SpriteMaterial({
+          map: this.textures.glowSpriteMap,
+          color: c,
+          transparent: true,
+          opacity: 0.96,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          toneMapped: false,
+        })
+      );
+      const sp = new THREE.Sprite(mat);
+      sp.scale.set(scale, scale, 1);
+      return sp;
+    };
+
+    for (let i = 0; i < 10; i++) {
+      const group = new THREE.Group();
+
+      const fuselage = new THREE.Mesh(fuseGeo, bodyMat);
+      fuselage.rotation.x = Math.PI / 2;
+      group.add(fuselage);
+
+      const nose = new THREE.Mesh(noseGeo, bodyMat);
+      nose.rotation.x = -Math.PI / 2;
+      nose.position.z = -1.08;
+      group.add(nose);
+
+      const wings = new THREE.Mesh(wingGeo, bodyMat);
+      wings.position.set(0, -0.02, -0.05);
+      group.add(wings);
+
+      const tailH = new THREE.Mesh(tailHGeo, bodyMat);
+      tailH.position.set(0, 0.04, 0.78);
+      group.add(tailH);
+
+      const tailV = new THREE.Mesh(tailVGeo, tailAccentMat);
+      tailV.position.set(0, 0.24, 0.74);
+      group.add(tailV);
+
+      // Port red / starboard green nav lights
+      const redNav = makeNavSprite('#ef4444', 0.95);
+      redNav.position.set(-1.1, 0, -0.05);
+      const greenNav = makeNavSprite('#22c55e', 0.95);
+      greenNav.position.set(1.1, 0, -0.05);
+      const tailBeacon = makeNavSprite('#ff3b30', 1.45);
+      tailBeacon.position.set(0, 0.46, 0.75);
+      const landingGlow = makeNavSprite('#fff7ed', 1.15);
+      landingGlow.position.set(0, -0.1, 0.92);
+
+      group.add(redNav, greenNav, tailBeacon, landingGlow);
+      group.visible = false;
+      this.bankGroup.add(group);
+
+      this.trafficPool.push({
+        group,
+        strobeSprite: tailBeacon,
+        active: false,
+        clearing: false,
+        clearElapsed: 0,
+        clearDir: i % 2 === 0 ? -1 : 1,
+        targetPos: new THREE.Vector3(0, 2, -25),
+        basePhase: i * 1.37,
+      });
+    }
+  }
+
+  public syncState(state: ClientGameState | null, scenario: AirportScenario): void {
+    this.targetAtmosphere = ATMOSPHERES[scenario.id] ?? ATMOSPHERES.yul;
+
+    const isLobby = !state || state.phase === 'lobby';
+    this.isWon = state?.phase === 'won';
+    this.isCrashed = state?.phase === 'lost';
+    this.isIceMode = Boolean(scenario.modules.iceBrakes);
+    this.currentWind = state?.currentWind ?? (scenario.modules.wind?.[1] ?? 0);
+
+    // Axis tilt target
+    this.targetAxis = isLobby ? 0 : state.axis;
+
+    // Scenic elements toggle per airport (ridges ONLY on mountain/fjord airports OSL & PBH)
+    this.fujiGroup.visible = this.targetAtmosphere.fuji;
+    this.auroraGroup.visible = this.targetAtmosphere.aurora;
+    this.cityLightsGroup.visible = this.targetAtmosphere.cityGlow;
+    this.ridgeGroup.visible = this.targetAtmosphere.valleyRidges;
+    this.ridgeGroup.scale.y = scenario.id === 'pbh' ? 1.18 : 0.86;
+
+    // Runway proximity & altitude descent mapping
+    if (isLobby) {
+      this.targetRunwayZ = -58;
+      this.targetRunwayY = -6.2;
+      this.targetPitchRad = 0.01;
+      this.flightSpeed = 0.85;
+      this.setPapiMode('ideal');
+    } else if (this.isWon) {
+      // Smooth flared touchdown right onto glowing runway!
+      this.targetRunwayZ = -18;
+      this.targetRunwayY = -0.95;
+      this.targetPitchRad = 0.04;
+      this.flightSpeed = 0.35;
+      this.setPapiMode('ideal');
+    } else if (this.isCrashed) {
+      this.targetRunwayZ = -26;
+      this.targetRunwayY = -2.2;
+      this.targetPitchRad = -0.14;
+      this.flightSpeed = 1.8;
+      this.setPapiMode('low');
+    } else {
+      const totalSteps = Math.max(1, state.approachTraffic.length - 1);
+      const approachNorm = Math.min(1, Math.max(0, state.approachPos / totalSteps));
+      const altNorm = Math.min(1, Math.max(0, state.altitude / 6000));
+
+      // As plane advances along approach & descends 6000 -> 0ft, runway draws closer and rises
+      this.targetRunwayZ = THREE.MathUtils.lerp(-84, -22, approachNorm * 0.72 + (1 - altNorm) * 0.28);
+      this.targetRunwayY = THREE.MathUtils.lerp(-11.5, -1.8, (1 - altNorm) * 0.65 + approachNorm * 0.35);
+      this.targetPitchRad = THREE.MathUtils.lerp(0.01, -0.025, 1 - altNorm);
+
+      const spd = state.lastSpeed ?? 6;
+      this.flightSpeed = 0.7 + (spd / 12) * 1.1;
+
+      if (altNorm > approachNorm + 0.35) {
+        this.setPapiMode('high');
+      } else if (approachNorm > altNorm + 0.35) {
+        this.setPapiMode('low');
+      } else {
+        this.setPapiMode('ideal');
+      }
+    }
+
+    // Sync Traffic Aircraft in approach corridor
+    const trafficArr = state ? state.approachTraffic : scenario.approachTraffic;
+    const pos = state && !isLobby ? state.approachPos : 0;
+    this.syncTrafficPlanes(trafficArr, pos, isLobby);
+  }
+
+  private setPapiMode(mode: 'ideal' | 'high' | 'low'): void {
+    this.papiSprites.forEach((sp, i) => {
+      const mat = sp.material as THREE.SpriteMaterial;
+      if (mode === 'high') {
+        mat.color.set(i < 3 ? '#ffffff' : '#ef4444').multiplyScalar(2.4);
+      } else if (mode === 'low') {
+        mat.color.set('#ef4444').multiplyScalar(2.6);
+      } else {
+        mat.color.set(i < 2 ? '#ffffff' : '#ef4444').multiplyScalar(2.4);
+      }
+    });
+  }
+
+  /**
+   * Captures a firefly-free PMREM IBL environment map directly from the procedural sky dome
+   * for the current airport scenario, immediately snapping uniforms to target mood for capture.
+   */
+  public captureSkyPMREM(
+    pmremGenerator: THREE.PMREMGenerator,
+    scenarioId: string
+  ): THREE.WebGLRenderTarget {
+    const atmo = ATMOSPHERES[scenarioId] ?? ATMOSPHERES.yul;
+    const prevTop = this.skyUniforms.uTopColor.value.clone();
+    const prevMid = this.skyUniforms.uMidColor.value.clone();
+    const prevHor = this.skyUniforms.uHorizonColor.value.clone();
+    const prevGnd = this.skyUniforms.uGroundColor.value.clone();
+    const prevSun = this.skyUniforms.uSunColor.value.clone();
+    const prevDir = this.skyUniforms.uSunDir.value.clone();
+    const prevAmp = this.skyUniforms.uSunDiskAmp.value;
+
+    this.skyUniforms.uTopColor.value.copy(atmo.topColor);
+    this.skyUniforms.uMidColor.value.copy(atmo.midColor);
+    this.skyUniforms.uHorizonColor.value.copy(atmo.horizonColor);
+    this.skyUniforms.uGroundColor.value.copy(atmo.groundColor);
+    this.skyUniforms.uSunColor.value.copy(atmo.sunColor);
+    this.skyUniforms.uSunDir.value.copy(atmo.sunDirection);
+    this.skyUniforms.uSunDiskAmp.value = 0.0; // clamp intense solar disk during IBL capture
+
+    const rt = pmremGenerator.fromScene(this.skyCaptureScene, 0.04);
+
+    // Restore live animated sky uniforms
+    this.skyUniforms.uTopColor.value.copy(prevTop);
+    this.skyUniforms.uMidColor.value.copy(prevMid);
+    this.skyUniforms.uHorizonColor.value.copy(prevHor);
+    this.skyUniforms.uGroundColor.value.copy(prevGnd);
+    this.skyUniforms.uSunColor.value.copy(prevSun);
+    this.skyUniforms.uSunDir.value.copy(prevDir);
+    this.skyUniforms.uSunDiskAmp.value = prevAmp;
+    return rt;
+  }
+
+  public getSunColor(): THREE.Color {
+    return this.targetAtmosphere.sunColor;
+  }
+
+  public getHorizonColor(): THREE.Color {
+    return this.targetAtmosphere.horizonColor;
+  }
+
+  private syncTrafficPlanes(approachTraffic: number[], approachPos: number, isLobby: boolean): void {
+    const key = `${isLobby ? 'L' : 'G'}:${approachPos}:${approachTraffic.join(',')}`;
+    if (key === this.lastTrafficKey) return;
+    this.lastTrafficKey = key;
+
+    // Build target slots for every traffic aircraft on or ahead of current approachPos
+    const desiredPositions: THREE.Vector3[] = [];
+    for (let tileIdx = approachPos; tileIdx < approachTraffic.length; tileIdx++) {
+      const count = approachTraffic[tileIdx] ?? 0;
+      const relTile = tileIdx - approachPos;
+      for (let k = 0; k < count; k++) {
+        if (desiredPositions.length >= this.trafficPool.length) break;
+        const z = -15 - relTile * 9.5 - k * 2.2;
+        const spread = count === 1 ? 0 : (k - (count - 1) / 2) * 3.1;
+        const x = spread + Math.sin(tileIdx * 2.1 + k) * 0.65;
+        const y = 1.9 + relTile * 0.32 + (k % 2) * 0.55;
+        desiredPositions.push(new THREE.Vector3(x, y, z));
+      }
+    }
+
+    // Assign active planes; if count dropped, trigger smooth bank-away clearing animation!
+    for (let i = 0; i < this.trafficPool.length; i++) {
+      const plane = this.trafficPool[i];
+      if (i < desiredPositions.length) {
+        const wasInactive = !plane.active && !plane.clearing;
+        plane.active = true;
+        plane.clearing = false;
+        plane.clearElapsed = 0;
+        plane.targetPos.copy(desiredPositions[i]);
+        plane.group.visible = true;
+        if (wasInactive) {
+          plane.group.position.copy(desiredPositions[i]);
+          plane.group.rotation.set(0, 0, 0);
+        }
+      } else if (plane.active && !plane.clearing) {
+        plane.active = false;
+        plane.clearing = true;
+        plane.clearElapsed = 0;
+        plane.clearDir = plane.group.position.x >= 0 ? 1 : -1;
+      }
+    }
+  }
+
+  public triggerRadioClearEffect(): void {
+    // Extra visual confirmation: any clearing aircraft gets a crisp climb boost
+    for (const plane of this.trafficPool) {
+      if (plane.clearing && plane.clearElapsed < 0.25) {
+        plane.clearElapsed = 0.05;
+      }
+    }
+  }
+
+  public update(dt: number, elapsed: number): void {
+    const safeDt = Math.min(dt, 0.05);
+    const colorLerp = 1 - Math.exp(-safeDt / 0.42);
+    this.skyUniforms.uTime.value = elapsed;
+
+    // 1. Smoothly blend sky & terrain palette toward selected airport
+    this.skyUniforms.uTopColor.value.lerp(this.targetAtmosphere.topColor, colorLerp);
+    this.skyUniforms.uMidColor.value.lerp(this.targetAtmosphere.midColor, colorLerp);
+    this.skyUniforms.uHorizonColor.value.lerp(this.targetAtmosphere.horizonColor, colorLerp);
+    this.skyUniforms.uGroundColor.value.lerp(this.targetAtmosphere.groundColor, colorLerp);
+    this.skyUniforms.uSunColor.value.lerp(this.targetAtmosphere.sunColor, colorLerp);
+    this.skyUniforms.uSunDir.value.lerp(this.targetAtmosphere.sunDirection, colorLerp).normalize();
+
+    const targetEmergency = this.isCrashed ? 0.52 + 0.14 * Math.sin(elapsed * 7) : 0;
+    this.emergencyTint = THREE.MathUtils.lerp(
+      this.emergencyTint,
+      targetEmergency,
+      1 - Math.exp(-safeDt / 0.25)
+    );
+    this.skyUniforms.uEmergencyTint.value = this.emergencyTint;
+
+    this.groundMat.color.lerp(this.targetAtmosphere.groundColor, colorLerp);
+    this.groundMat.roughness = THREE.MathUtils.lerp(
+      this.groundMat.roughness,
+      this.targetAtmosphere.waterMode ? 0.28 : 0.9,
+      colorLerp
+    );
+    this.groundMat.metalness = THREE.MathUtils.lerp(
+      this.groundMat.metalness,
+      this.targetAtmosphere.waterMode ? 0.55 : 0.08,
+      colorLerp
+    );
+    for (const rMat of this.ridgeMaterials) {
+      rMat.uniforms.uBaseColor.value.lerp(this.targetAtmosphere.terrainColor, colorLerp);
+      rMat.uniforms.uPeakColor.value.lerp(this.targetAtmosphere.peakColor, colorLerp);
+      rMat.uniforms.uHazeColor.value.lerp(this.targetAtmosphere.horizonColor, colorLerp);
+      rMat.uniforms.uSunColor.value.lerp(this.targetAtmosphere.sunColor, colorLerp);
+      rMat.uniforms.uSunDir.value.lerp(this.targetAtmosphere.sunDirection, colorLerp).normalize();
+    }
+
+    // 2. Smooth Aircraft Bank (exponential damping, outside world rolls opposite right-bank = +Z)
+    const gentleSway = this.isWon ? 0 : Math.sin(elapsed * 0.7) * 0.0065;
+    const crashRoll = this.isCrashed ? Math.sign(this.targetAxis || 1) * 0.42 : 0;
+    const desiredBank = (this.targetAxis * 12 * Math.PI) / 180 + gentleSway + crashRoll;
+    const bankDamp = 1 - Math.exp(-safeDt / 0.26);
+    const pitchDamp = 1 - Math.exp(-safeDt / 0.36);
+    this.currentBankRad = THREE.MathUtils.lerp(this.currentBankRad, desiredBank, bankDamp);
+    this.currentPitchRad = THREE.MathUtils.lerp(this.currentPitchRad, this.targetPitchRad, pitchDamp);
+
+    this.bankGroup.rotation.z = this.currentBankRad;
+    this.bankGroup.rotation.x = this.currentPitchRad;
+
+    // 3. Runway smooth approach descent
+    const rwyDamp = 1 - Math.exp(-safeDt / 0.42);
+    this.currentRunwayZ = THREE.MathUtils.lerp(this.currentRunwayZ, this.targetRunwayZ, rwyDamp);
+    this.currentRunwayY = THREE.MathUtils.lerp(this.currentRunwayY, this.targetRunwayY, rwyDamp);
+    this.runwayGroup.position.set(0, this.currentRunwayY, this.currentRunwayZ);
+
+    // Animate rabbit approach strobes sweeping sequentially toward runway threshold
+    const rabbitPhase = (elapsed * 4.2) % this.rabbitSprites.length;
+    for (let i = 0; i < this.rabbitSprites.length; i++) {
+      const dist = Math.abs(i - rabbitPhase);
+      const pulse = Math.max(0.28, 1.0 - dist * 0.65);
+      const sp = this.rabbitSprites[i];
+      (sp.material as THREE.SpriteMaterial).opacity = pulse;
+      const sc = 1.15 + pulse * 0.85;
+      sp.scale.set(sc, sc, 1);
+    }
+
+    // 4. Animate Aurora curtains if visible
+    if (this.auroraGroup.visible) {
+      for (const mat of this.auroraMaterials) {
+        mat.uniforms.uTime.value = elapsed;
+      }
+    }
+
+    // 5. Stream Clouds past aircraft
+    const cloudSpeed = 5.5 * this.flightSpeed;
+    for (let i = 0; i < this.clouds.length; i++) {
+      const c = this.clouds[i];
+      c.z += cloudSpeed * c.speedMul * safeDt;
+      if (c.z > -4) {
+        c.z = -142;
+      }
+      c.sprite.position.set(c.baseX + this.currentWind * 0.4, c.baseY, c.z);
+      this.cloudMaterials[i].color.lerp(this.targetAtmosphere.cloudTint, colorLerp);
+    }
+
+    // 6. Animate Traffic Aircraft (bobbing in corridor or banking cleanly away!)
+    for (const plane of this.trafficPool) {
+      if (plane.active) {
+        const bobY = Math.sin(elapsed * 2.1 + plane.basePhase) * 0.14;
+        const bobX = Math.cos(elapsed * 1.4 + plane.basePhase) * 0.18;
+        plane.group.position.x = THREE.MathUtils.lerp(plane.group.position.x, plane.targetPos.x + bobX, Math.min(1, safeDt * 3.5));
+        plane.group.position.y = THREE.MathUtils.lerp(plane.group.position.y, plane.targetPos.y + bobY, Math.min(1, safeDt * 3.5));
+        plane.group.position.z = THREE.MathUtils.lerp(plane.group.position.z, plane.targetPos.z, Math.min(1, safeDt * 3.5));
+        plane.group.rotation.z = THREE.MathUtils.lerp(plane.group.rotation.z, Math.sin(elapsed * 1.4 + plane.basePhase) * 0.08, safeDt * 4);
+        plane.group.rotation.y = THREE.MathUtils.lerp(plane.group.rotation.y, 0, safeDt * 4);
+        plane.group.rotation.x = THREE.MathUtils.lerp(plane.group.rotation.x, 0, safeDt * 4);
+
+        // Flashing aviation strobe
+        const flash = Math.sin(elapsed * 8.5 + plane.basePhase) > 0.72 ? 1.0 : 0.25;
+        (plane.strobeSprite.material as THREE.SpriteMaterial).opacity = flash;
+        const s = 0.85 + flash * 0.85;
+        plane.strobeSprite.scale.set(s, s, 1);
+      } else if (plane.clearing) {
+        plane.clearElapsed += safeDt;
+        const t = plane.clearElapsed;
+        plane.group.position.x += plane.clearDir * 14.5 * safeDt;
+        plane.group.position.y += 5.2 * safeDt;
+        plane.group.position.z -= 6.0 * safeDt;
+        plane.group.rotation.z = THREE.MathUtils.lerp(plane.group.rotation.z, -plane.clearDir * 0.65, Math.min(1, safeDt * 6));
+        plane.group.rotation.y = THREE.MathUtils.lerp(plane.group.rotation.y, -plane.clearDir * 0.55, Math.min(1, safeDt * 5));
+        plane.group.rotation.x = THREE.MathUtils.lerp(plane.group.rotation.x, 0.25, Math.min(1, safeDt * 5));
+        if (t > 1.7) {
+          plane.clearing = false;
+          plane.group.visible = false;
+        }
+      }
+    }
+
+    // 7. Weather / Wind / Snow streaks
+    const windStrength = Math.abs(this.currentWind);
+    const targetWeatherOpacity = Math.min(
+      0.85,
+      this.targetAtmosphere.snowIntensity * 0.75 + (this.isIceMode ? 0.35 : 0) + windStrength * 0.35
+    );
+    this.weatherMat.opacity = THREE.MathUtils.lerp(this.weatherMat.opacity, targetWeatherOpacity, safeDt * 3);
+
+    if (this.weatherMat.opacity > 0.02) {
+      const vx = this.currentWind * 9.5;
+      const vy = -1.6 - (this.isIceMode ? 1.0 : 0);
+      const vz = 16 * this.flightSpeed;
+      for (let i = 0; i < this.weatherCount; i++) {
+        const idx = i * 3;
+        this.weatherPositions[idx] += vx * safeDt;
+        this.weatherPositions[idx + 1] += vy * safeDt;
+        this.weatherPositions[idx + 2] += vz * safeDt;
+
+        if (this.weatherPositions[idx + 2] > -3) {
+          this.weatherPositions[idx + 2] = -68;
+          this.weatherPositions[idx] = (Math.random() - 0.5) * 34;
+          this.weatherPositions[idx + 1] = -1 + Math.random() * 14;
+        }
+        if (this.weatherPositions[idx] > 18) this.weatherPositions[idx] = -18;
+        if (this.weatherPositions[idx] < -18) this.weatherPositions[idx] = 18;
+        if (this.weatherPositions[idx + 1] < -4) this.weatherPositions[idx + 1] = 13;
+      }
+      this.weatherGeo.attributes.position.needsUpdate = true;
+    }
+  }
+
+  public dispose(): void {
+    for (const g of this.geometries) g.dispose();
+    for (const m of this.materials) m.dispose();
+  }
+}

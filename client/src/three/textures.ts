@@ -1,0 +1,1468 @@
+import * as THREE from 'three';
+import type { AirportScenario, ClientGameState, Role } from '../../../shared/types';
+
+export type DiceTextureVariant = Role | 'hidden';
+
+/**
+ * Face order for BoxGeometry / RoundedBoxGeometry:
+ * 0: +X (right)  -> 3
+ * 1: -X (left)   -> 4
+ * 2: +Y (top)    -> 1
+ * 3: -Y (bottom) -> 6
+ * 4: +Z (front)  -> 2
+ * 5: -Z (back)   -> 5
+ */
+export const DIE_FACE_VALUES: readonly number[] = [3, 4, 1, 6, 2, 5];
+
+/**
+ * Returns Euler angles [rx, ry, rz] rotating a unit die so that `value` (1..6)
+ * faces straight up (+Y) with pips cleanly oriented toward the viewer (+Z).
+ */
+export function getEulerForTopValue(value: number): [number, number, number] {
+  const halfPi = Math.PI / 2;
+  switch (value) {
+    case 1:
+      return [0, 0, 0];
+    case 6:
+      return [Math.PI, 0, 0];
+    case 2:
+      return [-halfPi, 0, 0];
+    case 5:
+      return [halfPi, 0, 0];
+    case 3:
+      return [0, 0, halfPi];
+    case 4:
+      return [0, 0, -halfPi];
+    default:
+      return [0, 0, 0];
+  }
+}
+
+const PIP_LAYOUTS: Record<number, Array<[number, number]>> = {
+  1: [[0.5, 0.5]],
+  2: [
+    [0.27, 0.27],
+    [0.73, 0.73],
+  ],
+  3: [
+    [0.26, 0.26],
+    [0.5, 0.5],
+    [0.74, 0.74],
+  ],
+  4: [
+    [0.27, 0.27],
+    [0.73, 0.27],
+    [0.27, 0.73],
+    [0.73, 0.73],
+  ],
+  5: [
+    [0.26, 0.26],
+    [0.74, 0.26],
+    [0.5, 0.5],
+    [0.26, 0.74],
+    [0.74, 0.74],
+  ],
+  6: [
+    [0.27, 0.23],
+    [0.73, 0.23],
+    [0.27, 0.5],
+    [0.73, 0.5],
+    [0.27, 0.77],
+    [0.73, 0.77],
+  ],
+};
+
+function makeCanvas(width: number, height: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Failed to create 2D canvas context for procedural texture.');
+  }
+  return [canvas, ctx];
+}
+
+function drawRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+): void {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
+}
+
+export class CockpitTextureBank {
+  private readonly textures: THREE.Texture[] = [];
+  private readonly maxAnisotropy: number;
+
+  public readonly brushedMetalMap: THREE.CanvasTexture;
+  public readonly brushedMetalBump: THREE.CanvasTexture;
+  public readonly brushedMetalRoughness: THREE.CanvasTexture;
+
+  public readonly glareshieldLeatherMap: THREE.CanvasTexture;
+  public readonly glareshieldLeatherBump: THREE.CanvasTexture;
+  public readonly glareshieldLeatherRoughness: THREE.CanvasTexture;
+
+  public readonly bulkheadMap: THREE.CanvasTexture;
+  public readonly bulkheadBump: THREE.CanvasTexture;
+  public readonly bulkheadRoughness: THREE.CanvasTexture;
+
+  public readonly attitudeSphereMap: THREE.CanvasTexture;
+  public readonly runwayMap: THREE.CanvasTexture;
+  public readonly runwayBump: THREE.CanvasTexture;
+  public readonly cloudSpriteMap: THREE.CanvasTexture;
+  public readonly glowSpriteMap: THREE.CanvasTexture;
+  public readonly steamSpriteMap: THREE.CanvasTexture;
+  public readonly hazardStripeMap: THREE.CanvasTexture;
+
+  private disposed = false;
+
+  private readonly diceFaceCache = new Map<string, THREE.CanvasTexture>();
+
+  // Dynamic glass avionics canvases
+  public readonly pfdTexture: THREE.CanvasTexture;
+  private readonly pfdCanvas: HTMLCanvasElement;
+  private readonly pfdCtx: CanvasRenderingContext2D;
+
+  public readonly radarTexture: THREE.CanvasTexture;
+  private readonly radarCanvas: HTMLCanvasElement;
+  private readonly radarCtx: CanvasRenderingContext2D;
+
+  public readonly ecamTexture: THREE.CanvasTexture;
+  private readonly ecamCanvas: HTMLCanvasElement;
+  private readonly ecamCtx: CanvasRenderingContext2D;
+
+  private lastAvionicsKey = '';
+
+  constructor(maxAnisotropy = 4) {
+    this.maxAnisotropy = Math.min(8, Math.max(1, maxAnisotropy));
+
+    const brushed = this.createBrushedMetalTextures();
+    this.brushedMetalMap = brushed.map;
+    this.brushedMetalBump = brushed.bump;
+    this.brushedMetalRoughness = brushed.roughness;
+
+    const leather = this.createProceduralSurfaceFallback('#141820', 0.84, 5501, 2, 2);
+    this.glareshieldLeatherMap = leather.map;
+    this.glareshieldLeatherBump = leather.bump;
+    this.glareshieldLeatherRoughness = leather.roughness;
+
+    const bulkhead = this.createProceduralSurfaceFallback('#121822', 0.56, 7703, 3, 2);
+    this.bulkheadMap = bulkhead.map;
+    this.bulkheadBump = bulkhead.bump;
+    this.bulkheadRoughness = bulkhead.roughness;
+
+    this.attitudeSphereMap = this.createAttitudeSphereTexture();
+    const runway = this.createRunwayTexture();
+    this.runwayMap = runway.map;
+    this.runwayBump = runway.bump;
+    this.cloudSpriteMap = this.createCloudSpriteTexture();
+    this.glowSpriteMap = this.createGlowSpriteTexture();
+    this.steamSpriteMap = this.createSteamSpriteTexture();
+    this.hazardStripeMap = this.createHazardStripeTexture();
+
+    // Seamlessly upgrade procedural fallbacks with Nano Banana 3 PBR albedo maps + luminance-derived bump/roughness
+    this.loadNanoPBRTextures();
+
+    [this.pfdCanvas, this.pfdCtx] = makeCanvas(512, 256);
+    this.pfdTexture = this.registerTexture(new THREE.CanvasTexture(this.pfdCanvas), true);
+
+    [this.radarCanvas, this.radarCtx] = makeCanvas(512, 256);
+    this.radarTexture = this.registerTexture(new THREE.CanvasTexture(this.radarCanvas), true);
+
+    [this.ecamCanvas, this.ecamCtx] = makeCanvas(512, 256);
+    this.ecamTexture = this.registerTexture(new THREE.CanvasTexture(this.ecamCanvas), true);
+  }
+
+  private registerTexture<T extends THREE.Texture>(tex: T, srgb = true): T {
+    if (srgb) {
+      tex.colorSpace = THREE.SRGBColorSpace;
+    }
+    tex.anisotropy = this.maxAnisotropy;
+    tex.needsUpdate = true;
+    this.textures.push(tex);
+    return tex;
+  }
+
+  public getDiceFaceTexture(variant: DiceTextureVariant, value: number): THREE.CanvasTexture {
+    const key = variant === 'hidden' ? 'hidden' : `${variant}_${value}`;
+    const cached = this.diceFaceCache.get(key);
+    if (cached) return cached;
+
+    const size = 256;
+    const [canvas, ctx] = makeCanvas(size, size);
+
+    if (variant === 'hidden') {
+      const grad = ctx.createRadialGradient(size * 0.35, size * 0.3, 12, size * 0.5, size * 0.5, size * 0.72);
+      grad.addColorStop(0, '#334155');
+      grad.addColorStop(0.55, '#1e293b');
+      grad.addColorStop(1, '#0b1120');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, size, size);
+
+      // Frosted diagonal glass grain
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
+      ctx.lineWidth = 4;
+      for (let i = -size; i < size * 2; i += 22) {
+        ctx.beginPath();
+        ctx.moveTo(i, 0);
+        ctx.lineTo(i - size, size);
+        ctx.stroke();
+      }
+
+      // Inner frosted frame
+      drawRoundedRect(ctx, 18, 18, size - 36, size - 36, 28);
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+
+      // Glowing "?" mark
+      ctx.save();
+      ctx.shadowColor = 'rgba(56, 189, 248, 0.75)';
+      ctx.shadowBlur = 18;
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = '800 132px "Segoe UI", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('?', size / 2, size / 2 + 8);
+      ctx.restore();
+    } else {
+      const isPilot = variant === 'pilot';
+      // Rich glossy enamel gradient
+      const bg = ctx.createRadialGradient(size * 0.32, size * 0.28, 16, size * 0.5, size * 0.5, size * 0.78);
+      if (isPilot) {
+        bg.addColorStop(0, '#38bdf8');
+        bg.addColorStop(0.45, '#0ea5e9');
+        bg.addColorStop(1, '#0369a1');
+      } else {
+        bg.addColorStop(0, '#fdba74');
+        bg.addColorStop(0.42, '#f97316');
+        bg.addColorStop(1, '#c2410c');
+      }
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, size, size);
+
+      // Subtle glossy highlight arc
+      const gloss = ctx.createLinearGradient(0, 0, 0, size * 0.55);
+      gloss.addColorStop(0, 'rgba(255, 255, 255, 0.32)');
+      gloss.addColorStop(1, 'rgba(255, 255, 255, 0.0)');
+      drawRoundedRect(ctx, 16, 16, size - 32, size * 0.45, 26);
+      ctx.fillStyle = gloss;
+      ctx.fill();
+
+      // Crisp inner beveled border
+      drawRoundedRect(ctx, 14, 14, size - 28, size - 28, 30);
+      ctx.strokeStyle = isPilot ? 'rgba(186, 230, 253, 0.48)' : 'rgba(254, 215, 170, 0.50)';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+
+      // Recessed sculpted pips
+      const pips = PIP_LAYOUTS[value] ?? PIP_LAYOUTS[1];
+      const pipRadius = value === 1 ? 30 : 21;
+
+      for (const [nx, ny] of pips) {
+        const px = nx * size;
+        const py = ny * size;
+
+        // Subtle recessed socket ring
+        ctx.beginPath();
+        ctx.arc(px, py + 2.5, pipRadius + 3.5, 0, Math.PI * 2);
+        ctx.fillStyle = isPilot ? 'rgba(7, 45, 74, 0.45)' : 'rgba(92, 24, 6, 0.45)';
+        ctx.fill();
+
+        // Main crisp pip body
+        const pipGrad = ctx.createRadialGradient(
+          px - pipRadius * 0.28,
+          py - pipRadius * 0.28,
+          2,
+          px,
+          py,
+          pipRadius
+        );
+        pipGrad.addColorStop(0, '#ffffff');
+        pipGrad.addColorStop(0.75, '#f1f5f9');
+        pipGrad.addColorStop(1, isPilot ? '#bae6fd' : '#fed7aa');
+
+        ctx.beginPath();
+        ctx.arc(px, py, pipRadius, 0, Math.PI * 2);
+        ctx.fillStyle = pipGrad;
+        ctx.fill();
+
+        // Highlight dot on single center pip
+        if (value === 1) {
+          ctx.beginPath();
+          ctx.arc(px, py, pipRadius * 0.82, 0, Math.PI * 2);
+          ctx.strokeStyle = isPilot ? 'rgba(2, 132, 199, 0.25)' : 'rgba(234, 88, 12, 0.28)';
+          ctx.lineWidth = 3;
+          ctx.stroke();
+        }
+      }
+    }
+
+    const tex = this.registerTexture(new THREE.CanvasTexture(canvas), true);
+    this.diceFaceCache.set(key, tex);
+    return tex;
+  }
+
+  public createDiceMaterials(variant: DiceTextureVariant): THREE.MeshPhysicalMaterial[] {
+    const isHidden = variant === 'hidden';
+    return DIE_FACE_VALUES.map((val) => {
+      const map = this.getDiceFaceTexture(variant, val);
+      return new THREE.MeshPhysicalMaterial({
+        map,
+        roughness: isHidden ? 0.34 : 0.14,
+        metalness: isHidden ? 0.15 : 0.06,
+        clearcoat: isHidden ? 0.45 : 1.0,
+        clearcoatRoughness: isHidden ? 0.25 : 0.08,
+        reflectivity: 0.9,
+        emissive: new THREE.Color(
+          variant === 'pilot' ? '#075985' : variant === 'copilot' ? '#9a3412' : '#0f172a'
+        ),
+        emissiveIntensity: isHidden ? 0.2 : 0.16,
+      });
+    });
+  }
+
+  private createBrushedMetalTextures(): {
+    map: THREE.CanvasTexture;
+    bump: THREE.CanvasTexture;
+    roughness: THREE.CanvasTexture;
+  } {
+    const size = 512;
+    const [canvas, ctx] = makeCanvas(size, size);
+    const [bumpCanvas, bCtx] = makeCanvas(size, size);
+    const [roughCanvas, rCtx] = makeCanvas(size, size);
+
+    ctx.fillStyle = '#202938';
+    ctx.fillRect(0, 0, size, size);
+    bCtx.fillStyle = '#808080';
+    bCtx.fillRect(0, 0, size, size);
+    rCtx.fillStyle = '#686868';
+    rCtx.fillRect(0, 0, size, size);
+
+    // Deterministic pseudo-random streaks for anodized brushed cockpit slate
+    let seed = 1337;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    for (let y = 0; y < size; y += 1) {
+      const v = Math.floor(28 + rand() * 18);
+      const b = Math.floor(112 + rand() * 30);
+      const r = Math.floor(88 + rand() * 38);
+      ctx.fillStyle = `rgb(${v}, ${v + 7}, ${v + 18})`;
+      ctx.fillRect(0, y, size, 1);
+      bCtx.fillStyle = `rgb(${b}, ${b}, ${b})`;
+      bCtx.fillRect(0, y, size, 1);
+      rCtx.fillStyle = `rgb(${r}, ${r}, ${r})`;
+      rCtx.fillRect(0, y, size, 1);
+    }
+
+    // Subtle horizontal micro-scratches & sheen streaks
+    for (let i = 0; i < 750; i++) {
+      const x = rand() * size;
+      const y = rand() * size;
+      const len = 30 + rand() * 120;
+      const alpha = 0.03 + rand() * 0.045;
+      const bright = rand() > 0.5;
+      ctx.fillStyle = bright ? `rgba(255,255,255,${alpha})` : `rgba(0,0,0,${alpha * 1.4})`;
+      ctx.fillRect(x, y, len, 1);
+      bCtx.fillStyle = bright ? 'rgba(210,210,210,0.1)' : 'rgba(50,50,50,0.1)';
+      bCtx.fillRect(x, y, len, 1);
+      rCtx.fillStyle = bright ? 'rgba(65,65,65,0.16)' : 'rgba(155,155,155,0.14)';
+      rCtx.fillRect(x, y, len, 1);
+    }
+
+    // Fine panel seam border (darker & rougher groove)
+    ctx.strokeStyle = 'rgba(7, 10, 18, 0.65)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(2, 2, size - 4, size - 4);
+    bCtx.strokeStyle = '#282828';
+    bCtx.lineWidth = 4;
+    bCtx.strokeRect(2, 2, size - 4, size - 4);
+    rCtx.strokeStyle = '#d8d8d8';
+    rCtx.lineWidth = 5;
+    rCtx.strokeRect(2, 2, size - 4, size - 4);
+
+    // Corner aviation hex fasteners (polished metallic heads)
+    const corners = [
+      [18, 18],
+      [size - 18, 18],
+      [18, size - 18],
+      [size - 18, size - 18],
+    ];
+    for (const [cx, cy] of corners) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, 5.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#1e293b';
+      ctx.fill();
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      bCtx.beginPath();
+      bCtx.arc(cx, cy, 5.5, 0, Math.PI * 2);
+      bCtx.fillStyle = '#d0d0d0';
+      bCtx.fill();
+
+      rCtx.beginPath();
+      rCtx.arc(cx, cy, 5.5, 0, Math.PI * 2);
+      rCtx.fillStyle = '#383838';
+      rCtx.fill();
+    }
+
+    const map = this.registerTexture(new THREE.CanvasTexture(canvas), true);
+    map.wrapS = THREE.RepeatWrapping;
+    map.wrapT = THREE.RepeatWrapping;
+    map.repeat.set(2, 2);
+
+    const bump = this.registerTexture(new THREE.CanvasTexture(bumpCanvas), false);
+    bump.wrapS = THREE.RepeatWrapping;
+    bump.wrapT = THREE.RepeatWrapping;
+    bump.repeat.set(2, 2);
+
+    const roughness = this.registerTexture(new THREE.CanvasTexture(roughCanvas), false);
+    roughness.wrapS = THREE.RepeatWrapping;
+    roughness.wrapT = THREE.RepeatWrapping;
+    roughness.repeat.set(2, 2);
+
+    return { map, bump, roughness };
+  }
+
+  private createAttitudeSphereTexture(): THREE.CanvasTexture {
+    const w = 1024;
+    const h = 512;
+    const [canvas, ctx] = makeCanvas(w, h);
+
+    // Upper hemisphere: crisp aviation artificial-horizon blue sky
+    const sky = ctx.createLinearGradient(0, 0, 0, h / 2);
+    sky.addColorStop(0, '#075985');
+    sky.addColorStop(0.55, '#0284c7');
+    sky.addColorStop(1, '#38bdf8');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, w, h / 2);
+
+    // Lower hemisphere: rich cockpit terracotta earth
+    const earth = ctx.createLinearGradient(0, h / 2, 0, h);
+    earth.addColorStop(0, '#b45309');
+    earth.addColorStop(0.25, '#7c2d12');
+    earth.addColorStop(1, '#2b1008');
+    ctx.fillStyle = earth;
+    ctx.fillRect(0, h / 2, w, h / 2);
+
+    // Subtle ground perspective meridians
+    ctx.strokeStyle = 'rgba(255, 224, 180, 0.14)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 16; i++) {
+      const x = (i / 16) * w;
+      ctx.beginPath();
+      ctx.moveTo(x, h / 2);
+      ctx.lineTo(x, h);
+      ctx.stroke();
+    }
+
+    // Crisp bright white artificial horizon line
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, h / 2 - 3, w, 6);
+
+    // Pitch ladders on both front (u=0.25) and back (u=0.75) so sphere orientation is effortless
+    const drawPitchLadder = (centerX: number) => {
+      ctx.strokeStyle = '#f8fafc';
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = '700 18px "Consolas", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      const pitchAngles = [-30, -20, -10, 10, 20, 30];
+      for (const deg of pitchAngles) {
+        const py = h / 2 - (deg / 90) * (h / 2);
+        const halfLen = Math.abs(deg) % 20 === 0 ? 46 : 30;
+        ctx.lineWidth = Math.abs(deg) % 20 === 0 ? 3.5 : 2.5;
+        ctx.beginPath();
+        ctx.moveTo(centerX - halfLen, py);
+        ctx.lineTo(centerX + halfLen, py);
+        ctx.stroke();
+
+        // Small downward/upward ticks on ends
+        const tickDir = deg > 0 ? 6 : -6;
+        ctx.beginPath();
+        ctx.moveTo(centerX - halfLen, py);
+        ctx.lineTo(centerX - halfLen, py + tickDir);
+        ctx.moveTo(centerX + halfLen, py);
+        ctx.lineTo(centerX + halfLen, py + tickDir);
+        ctx.stroke();
+
+        if (Math.abs(deg) !== 5) {
+          const label = String(Math.abs(deg));
+          ctx.fillText(label, centerX - halfLen - 20, py);
+          ctx.fillText(label, centerX + halfLen + 20, py);
+        }
+      }
+
+      // 5-degree minor ticks
+      ctx.lineWidth = 2;
+      for (const deg of [-25, -15, -5, 5, 15, 25]) {
+        const py = h / 2 - (deg / 90) * (h / 2);
+        ctx.beginPath();
+        ctx.moveTo(centerX - 14, py);
+        ctx.lineTo(centerX + 14, py);
+        ctx.stroke();
+      }
+    };
+
+    // SphereGeometry places u = 0.25 at +Z (facing viewer!)
+    drawPitchLadder(w * 0.25);
+    drawPitchLadder(w * 0.75);
+
+    return this.registerTexture(new THREE.CanvasTexture(canvas), true);
+  }
+
+  private createProceduralSurfaceFallback(
+    baseHex: string,
+    roughBase: number,
+    seedStart: number,
+    repeatX: number,
+    repeatY: number
+  ): {
+    map: THREE.CanvasTexture;
+    bump: THREE.CanvasTexture;
+    roughness: THREE.CanvasTexture;
+  } {
+    const size = 256;
+    const [canvas, ctx] = makeCanvas(size, size);
+    const [bumpCanvas, bCtx] = makeCanvas(size, size);
+    const [roughCanvas, rCtx] = makeCanvas(size, size);
+
+    ctx.fillStyle = baseHex;
+    ctx.fillRect(0, 0, size, size);
+    bCtx.fillStyle = '#808080';
+    bCtx.fillRect(0, 0, size, size);
+    const rByte = Math.round(Math.max(0, Math.min(1, roughBase)) * 255);
+    rCtx.fillStyle = `rgb(${rByte},${rByte},${rByte})`;
+    rCtx.fillRect(0, 0, size, size);
+
+    let seed = seedStart;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    for (let i = 0; i < 2400; i++) {
+      const x = rand() * size;
+      const y = rand() * size;
+      const delta = (rand() - 0.5) * 28;
+      ctx.fillStyle = delta > 0 ? `rgba(255,255,255,${delta / 360})` : `rgba(0,0,0,${-delta / 280})`;
+      ctx.fillRect(x, y, 2, 2);
+      const b = Math.floor(128 + delta * 1.4);
+      bCtx.fillStyle = `rgb(${b},${b},${b})`;
+      bCtx.fillRect(x, y, 2, 2);
+      const rr = Math.max(20, Math.min(245, Math.floor(rByte - delta * 0.9)));
+      rCtx.fillStyle = `rgb(${rr},${rr},${rr})`;
+      rCtx.fillRect(x, y, 2, 2);
+    }
+
+    const map = this.registerTexture(new THREE.CanvasTexture(canvas), true);
+    map.wrapS = THREE.RepeatWrapping;
+    map.wrapT = THREE.RepeatWrapping;
+    map.repeat.set(repeatX, repeatY);
+
+    const bump = this.registerTexture(new THREE.CanvasTexture(bumpCanvas), false);
+    bump.wrapS = THREE.RepeatWrapping;
+    bump.wrapT = THREE.RepeatWrapping;
+    bump.repeat.set(repeatX, repeatY);
+
+    const roughness = this.registerTexture(new THREE.CanvasTexture(roughCanvas), false);
+    roughness.wrapS = THREE.RepeatWrapping;
+    roughness.wrapT = THREE.RepeatWrapping;
+    roughness.repeat.set(repeatX, repeatY);
+
+    return { map, bump, roughness };
+  }
+
+  private loadNanoPBRTextures(): void {
+    const loader = new THREE.ImageLoader();
+    loader.setCrossOrigin('anonymous');
+
+    const applySurface = (
+      url: string,
+      albedoTex: THREE.CanvasTexture,
+      bumpTex: THREE.CanvasTexture,
+      roughTex: THREE.CanvasTexture,
+      roughMin: number,
+      roughMax: number,
+      invertRough: boolean
+    ) => {
+      loader.load(
+        url,
+        (img) => {
+          if (this.disposed) return;
+          const size = Math.min(1024, Math.max(512, img.naturalWidth || 1024));
+          const [albedoC, aCtx] = makeCanvas(size, size);
+          aCtx.drawImage(img, 0, 0, size, size);
+
+          const [bumpC, bCtx] = makeCanvas(size, size);
+          const [roughC, rCtx] = makeCanvas(size, size);
+
+          const srcData = aCtx.getImageData(0, 0, size, size);
+          const bData = bCtx.createImageData(size, size);
+          const rData = rCtx.createImageData(size, size);
+          const px = srcData.data;
+
+          // Compute mean luminance for normalized high-contrast detail extraction
+          let sumLum = 0;
+          const totalPx = size * size;
+          for (let i = 0; i < px.length; i += 4) {
+            sumLum += px[i] * 0.299 + px[i + 1] * 0.587 + px[i + 2] * 0.114;
+          }
+          const avgLum = sumLum / Math.max(1, totalPx);
+
+          for (let i = 0; i < px.length; i += 4) {
+            const lum = px[i] * 0.299 + px[i + 1] * 0.587 + px[i + 2] * 0.114;
+            const normDelta = Math.max(-1, Math.min(1, (lum - avgLum) / 55));
+
+            // Bump centered around 128
+            const bVal = Math.max(0, Math.min(255, Math.round(128 + normDelta * 96)));
+            bData.data[i] = bVal;
+            bData.data[i + 1] = bVal;
+            bData.data[i + 2] = bVal;
+            bData.data[i + 3] = 255;
+
+            // Calibrated roughness map
+            const t = Math.max(0, Math.min(1, 0.5 + (invertRough ? -normDelta : normDelta) * 0.5));
+            const rVal = Math.round((roughMin + t * (roughMax - roughMin)) * 255);
+            rData.data[i] = rVal;
+            rData.data[i + 1] = rVal;
+            rData.data[i + 2] = rVal;
+            rData.data[i + 3] = 255;
+          }
+
+          bCtx.putImageData(bData, 0, 0);
+          rCtx.putImageData(rData, 0, 0);
+
+          albedoTex.image = albedoC;
+          albedoTex.needsUpdate = true;
+          bumpTex.image = bumpC;
+          bumpTex.needsUpdate = true;
+          roughTex.image = roughC;
+          roughTex.needsUpdate = true;
+        },
+        undefined,
+        () => {
+          // Graceful fallback: keep procedural CanvasTextures silently
+        }
+      );
+    };
+
+    applySurface(
+      '/textures/cockpit-metal.png',
+      this.brushedMetalMap,
+      this.brushedMetalBump,
+      this.brushedMetalRoughness,
+      0.52,
+      0.78,
+      true
+    );
+    applySurface(
+      '/textures/glareshield-leather.png',
+      this.glareshieldLeatherMap,
+      this.glareshieldLeatherBump,
+      this.glareshieldLeatherRoughness,
+      0.72,
+      0.94,
+      false
+    );
+    applySurface(
+      '/textures/cockpit-bulkhead.png',
+      this.bulkheadMap,
+      this.bulkheadBump,
+      this.bulkheadRoughness,
+      0.34,
+      0.66,
+      true
+    );
+
+    // Runway asphalt: tile real PBR asphalt + composite aviation markings + derive bump!
+    loader.load(
+      '/textures/runway-asphalt.png',
+      (img) => {
+        if (this.disposed) return;
+        const w = 512;
+        const h = 1024;
+        const [canvas, ctx] = makeCanvas(w, h);
+        // Tile 1x2 seamlessly down the runway length
+        ctx.drawImage(img, 0, 0, w, w);
+        ctx.drawImage(img, 0, w, w, w);
+
+        // Derive bump map from real tarmac aggregate before painting markings
+        const [bumpC, bCtx] = makeCanvas(w, h);
+        const src = ctx.getImageData(0, 0, w, h);
+        const bImg = bCtx.createImageData(w, h);
+        for (let i = 0; i < src.data.length; i += 4) {
+          const lum = src.data[i] * 0.299 + src.data[i + 1] * 0.587 + src.data[i + 2] * 0.114;
+          const b = Math.max(0, Math.min(255, Math.round(lum * 1.45)));
+          bImg.data[i] = b;
+          bImg.data[i + 1] = b;
+          bImg.data[i + 2] = b;
+          bImg.data[i + 3] = 255;
+        }
+        bCtx.putImageData(bImg, 0, 0);
+
+        // Composite crisp aviation runway markings over the real asphalt (skip synthetic skid overlay)
+        this.drawRunwayMarkings(ctx, w, h, false);
+
+        this.runwayMap.image = canvas;
+        this.runwayMap.needsUpdate = true;
+        this.runwayBump.image = bumpC;
+        this.runwayBump.needsUpdate = true;
+      },
+      undefined,
+      () => {
+        // Keep procedural runway texture fallback silently
+      }
+    );
+  }
+
+  private drawRunwayMarkings(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    includeSyntheticSkid = true
+  ): void {
+    // Subtle dark rubber touchdown zone wear (only needed for procedural fallback)
+    if (includeSyntheticSkid) {
+      const skidGrad = ctx.createLinearGradient(0, h * 0.52, 0, h * 0.85);
+      skidGrad.addColorStop(0, 'rgba(6, 8, 12, 0)');
+      skidGrad.addColorStop(0.5, 'rgba(6, 8, 12, 0.42)');
+      skidGrad.addColorStop(1, 'rgba(6, 8, 12, 0)');
+      ctx.fillStyle = skidGrad;
+      ctx.fillRect(w * 0.32, h * 0.52, w * 0.36, h * 0.33);
+    }
+
+    // Edge stripes
+    ctx.fillStyle = 'rgba(241, 245, 249, 0.86)';
+    ctx.fillRect(28, 0, 12, h);
+    ctx.fillRect(w - 40, 0, 12, h);
+
+    // Piano-key threshold markings near approach end
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.9)';
+    const keyCount = 8;
+    const keyW = 24;
+    const keyH = 104;
+    const startY = h - 132;
+    for (let i = 0; i < keyCount; i++) {
+      const sideOffset = i < 4 ? 62 + i * 40 : w - 62 - keyW - (7 - i) * 40;
+      ctx.fillRect(sideOffset, startY, keyW, keyH);
+    }
+
+    // Aiming point blocks
+    ctx.fillRect(110, h - 355, 56, 130);
+    ctx.fillRect(w - 166, h - 355, 56, 130);
+
+    // Centerline white dashes
+    for (let y = 36; y < h - 180; y += 110) {
+      ctx.fillRect(w / 2 - 8, y, 16, 62);
+    }
+
+    // Runway number "24"
+    ctx.save();
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.86)';
+    ctx.font = '800 72px "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('24', w / 2, h - 175);
+    ctx.restore();
+  }
+
+  private createRunwayTexture(): { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
+    const w = 512;
+    const h = 1024;
+    const [canvas, ctx] = makeCanvas(w, h);
+    const [bumpCanvas, bCtx] = makeCanvas(w, h);
+
+    // Dark weathered asphalt fallback surface
+    ctx.fillStyle = '#181c24';
+    ctx.fillRect(0, 0, w, h);
+    bCtx.fillStyle = '#808080';
+    bCtx.fillRect(0, 0, w, h);
+
+    let seed = 4242;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+    for (let i = 0; i < 4500; i++) {
+      const x = rand() * w;
+      const y = rand() * h;
+      const shade = Math.floor(18 + rand() * 24);
+      ctx.fillStyle = `rgb(${shade}, ${shade + 2}, ${shade + 6})`;
+      ctx.fillRect(x, y, 3, 3);
+      const b = Math.floor(96 + rand() * 64);
+      bCtx.fillStyle = `rgb(${b},${b},${b})`;
+      bCtx.fillRect(x, y, 3, 3);
+    }
+
+    this.drawRunwayMarkings(ctx, w, h);
+
+    const map = this.registerTexture(new THREE.CanvasTexture(canvas), true);
+    map.wrapS = THREE.ClampToEdgeWrapping;
+    map.wrapT = THREE.ClampToEdgeWrapping;
+
+    const bump = this.registerTexture(new THREE.CanvasTexture(bumpCanvas), false);
+    bump.wrapS = THREE.ClampToEdgeWrapping;
+    bump.wrapT = THREE.ClampToEdgeWrapping;
+
+    return { map, bump };
+  }
+
+  private createCloudSpriteTexture(): THREE.CanvasTexture {
+    const size = 256;
+    const [canvas, ctx] = makeCanvas(size, size);
+    ctx.clearRect(0, 0, size, size);
+
+    const puffs: Array<[number, number, number, number]> = [
+      [128, 138, 76, 0.55],
+      [82, 146, 56, 0.45],
+      [176, 144, 58, 0.45],
+      [108, 108, 54, 0.52],
+      [152, 114, 50, 0.48],
+    ];
+
+    for (const [cx, cy, r, alpha] of puffs) {
+      const grad = ctx.createRadialGradient(cx, cy - r * 0.15, r * 0.1, cx, cy, r);
+      grad.addColorStop(0, `rgba(255, 255, 255, ${alpha})`);
+      grad.addColorStop(0.55, `rgba(226, 238, 255, ${alpha * 0.65})`);
+      grad.addColorStop(1, 'rgba(226, 238, 255, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    return this.registerTexture(new THREE.CanvasTexture(canvas), true);
+  }
+
+  private createGlowSpriteTexture(): THREE.CanvasTexture {
+    const size = 128;
+    const [canvas, ctx] = makeCanvas(size, size);
+    const grad = ctx.createRadialGradient(64, 64, 2, 64, 64, 64);
+    grad.addColorStop(0, 'rgba(255, 255, 255, 1)');
+    grad.addColorStop(0.22, 'rgba(255, 255, 255, 0.85)');
+    grad.addColorStop(0.55, 'rgba(255, 255, 255, 0.25)');
+    grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+    return this.registerTexture(new THREE.CanvasTexture(canvas), true);
+  }
+
+  private createSteamSpriteTexture(): THREE.CanvasTexture {
+    const size = 128;
+    const [canvas, ctx] = makeCanvas(size, size);
+    const grad = ctx.createRadialGradient(64, 64, 6, 64, 64, 60);
+    grad.addColorStop(0, 'rgba(255, 250, 240, 0.55)');
+    grad.addColorStop(0.5, 'rgba(241, 245, 249, 0.22)');
+    grad.addColorStop(1, 'rgba(241, 245, 249, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+    return this.registerTexture(new THREE.CanvasTexture(canvas), true);
+  }
+
+  private createHazardStripeTexture(): THREE.CanvasTexture {
+    const size = 128;
+    const [canvas, ctx] = makeCanvas(size, size);
+    ctx.fillStyle = '#eab308';
+    ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = '#0f172a';
+    for (let i = -size; i < size * 2; i += 32) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i + 16, 0);
+      ctx.lineTo(i - size + 16, size);
+      ctx.lineTo(i - size, size);
+      ctx.closePath();
+      ctx.fill();
+    }
+    const tex = this.registerTexture(new THREE.CanvasTexture(canvas), true);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    return tex;
+  }
+
+  /**
+   * Generates a crisp backlit cockpit section label plate texture.
+   */
+  public createLabelPlateTexture(
+    title: string,
+    subtitle: string,
+    accentHex: string,
+    width = 512,
+    height = 112
+  ): THREE.CanvasTexture {
+    const [canvas, ctx] = makeCanvas(width, height);
+
+    ctx.fillStyle = '#0b1220';
+    ctx.fillRect(0, 0, width, height);
+
+    // Subtle metallic bezel border
+    drawRoundedRect(ctx, 4, 4, width - 8, height - 8, 12);
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    // Glowing accent bar on left & bottom
+    ctx.fillStyle = accentHex;
+    ctx.fillRect(14, 18, 8, height - 36);
+
+    ctx.save();
+    ctx.shadowColor = accentHex;
+    ctx.shadowBlur = 10;
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '800 40px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(title, 36, subtitle ? height * 0.39 : height * 0.52);
+    ctx.restore();
+
+    if (subtitle) {
+      ctx.fillStyle = accentHex;
+      ctx.font = '700 24px "Consolas", "Segoe UI", monospace';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(subtitle, 36, height * 0.76);
+    }
+
+    return this.registerTexture(new THREE.CanvasTexture(canvas), true);
+  }
+
+  /**
+   * Generates a crisp recessed socket floor legend showing allowed die values & role icon.
+   */
+  public createSocketFloorTexture(
+    topLabel: string,
+    centerHint: string,
+    accentHex: string,
+    mandatory = false
+  ): THREE.CanvasTexture {
+    const size = 256;
+    const [canvas, ctx] = makeCanvas(size, size);
+
+    ctx.fillStyle = '#070b14';
+    ctx.fillRect(0, 0, size, size);
+
+    // Subtle recessed grid lines
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.12)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(size / 2, 20);
+    ctx.lineTo(size / 2, size - 20);
+    ctx.moveTo(20, size / 2);
+    ctx.lineTo(size - 20, size / 2);
+    ctx.stroke();
+
+    // Inner corner brackets
+    const b = 34;
+    const m = 20;
+    ctx.strokeStyle = accentHex;
+    ctx.lineWidth = mandatory ? 7 : 5;
+    ctx.beginPath();
+    // TL
+    ctx.moveTo(m, m + b);
+    ctx.lineTo(m, m);
+    ctx.lineTo(m + b, m);
+    // TR
+    ctx.moveTo(size - m - b, m);
+    ctx.lineTo(size - m, m);
+    ctx.lineTo(size - m, m + b);
+    // BL
+    ctx.moveTo(m, size - m - b);
+    ctx.lineTo(m, size - m);
+    ctx.lineTo(m + b, size - m);
+    // BR
+    ctx.moveTo(size - m - b, size - m);
+    ctx.lineTo(size - m, size - m);
+    ctx.lineTo(size - m, size - m - b);
+    ctx.stroke();
+
+    // Top micro-tag
+    ctx.fillStyle = accentHex;
+    ctx.font = '800 28px "Consolas", "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(topLabel, size / 2, 56);
+
+    // Center requirement value (big and ultra-readable!)
+    ctx.save();
+    ctx.shadowColor = accentHex;
+    ctx.shadowBlur = 12;
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '800 66px "Consolas", "Segoe UI", sans-serif';
+    ctx.fillText(centerHint, size / 2, size * 0.56);
+    ctx.restore();
+
+    if (mandatory) {
+      ctx.fillStyle = '#fbbf24';
+      ctx.font = '800 22px "Segoe UI", sans-serif';
+      ctx.fillText('REQUIRED · 必放', size / 2, size - 36);
+    }
+
+    return this.registerTexture(new THREE.CanvasTexture(canvas), true);
+  }
+
+  /**
+   * Generates a glowing backlit VHF Radio frequency display texture.
+   */
+  public createRadioDisplayTexture(freq: string, roleLabel: string, accentHex: string): THREE.CanvasTexture {
+    const [canvas, ctx] = makeCanvas(512, 128);
+    ctx.fillStyle = '#050a12';
+    ctx.fillRect(0, 0, 512, 128);
+
+    drawRoundedRect(ctx, 6, 6, 500, 116, 10);
+    ctx.strokeStyle = 'rgba(100, 116, 139, 0.45)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    ctx.fillStyle = accentHex;
+    ctx.font = '700 24px "Consolas", monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(roleLabel, 24, 34);
+
+    ctx.fillStyle = '#22c55e';
+    ctx.font = '700 22px "Consolas", monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText('ATC ACTIVE', 488, 34);
+
+    ctx.save();
+    ctx.shadowColor = '#38bdf8';
+    ctx.shadowBlur = 12;
+    ctx.fillStyle = '#e0f2fe';
+    ctx.font = '800 54px "Consolas", monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText(freq, 24, 86);
+    ctx.restore();
+
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.8)';
+    ctx.font = '700 24px "Consolas", monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText('MHz', 488, 90);
+
+    return this.registerTexture(new THREE.CanvasTexture(canvas), true);
+  }
+
+  /**
+   * Generates the Speed / Aero / Brake gauge scale strip texture (2..12).
+   */
+  public createSpeedScaleTexture(): THREE.CanvasTexture {
+    const [canvas, ctx] = makeCanvas(1024, 160);
+    ctx.fillStyle = '#070c16';
+    ctx.fillRect(0, 0, 1024, 160);
+
+    drawRoundedRect(ctx, 4, 4, 1016, 152, 14);
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+
+    // Subtle colored speed zones
+    const padX = 56;
+    const span = 1024 - padX * 2;
+    const xForVal = (v: number) => padX + ((v - 2) / 10) * span;
+
+    // 2..4 green slow, 5..8 blue-amber cruise, 9..12 fast orange/red
+    const grad = ctx.createLinearGradient(padX, 0, 1024 - padX, 0);
+    grad.addColorStop(0, 'rgba(34, 197, 94, 0.30)');
+    grad.addColorStop(0.35, 'rgba(14, 165, 233, 0.30)');
+    grad.addColorStop(0.7, 'rgba(249, 115, 22, 0.30)');
+    grad.addColorStop(1, 'rgba(239, 68, 68, 0.38)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(padX, 62, span, 34);
+
+    // Tick marks & numbers 2..12
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let v = 2; v <= 12; v++) {
+      const x = xForVal(v);
+      ctx.strokeStyle = v === 4 || v === 8 ? '#f8fafc' : 'rgba(203, 213, 225, 0.65)';
+      ctx.lineWidth = v % 2 === 0 ? 4 : 2.5;
+      ctx.beginPath();
+      ctx.moveTo(x, 54);
+      ctx.lineTo(x, 102);
+      ctx.stroke();
+
+      ctx.fillStyle = '#f1f5f9';
+      ctx.font = '800 32px "Consolas", monospace';
+      ctx.fillText(String(v), x, 130);
+    }
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '700 22px "Segoe UI", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('ENG SPEED 2-12 · AERO / BRAKE', padX, 28);
+
+    return this.registerTexture(new THREE.CanvasTexture(canvas), true);
+  }
+
+  /**
+   * Redraws the 3 upper vertical glass avionics displays (PFD, Radar, ECAM) when state changes.
+   */
+  public updateAvionicsDisplays(state: ClientGameState | null, scenario: AirportScenario): void {
+    const key = state
+      ? [
+          state.scenarioId,
+          state.phase,
+          state.round,
+          state.altitude,
+          state.axis,
+          state.approachPos,
+          state.approachTraffic.join(','),
+          state.blueAero,
+          state.orangeAero,
+          state.brakeThreshold,
+          state.gears.join(''),
+          state.flaps.join(''),
+          state.brakes.join(''),
+          state.coffeeTokens,
+          state.rerollTokens,
+          state.currentWind,
+          state.fuel ?? -1,
+          state.lastSpeed ?? -1,
+        ].join('|')
+      : `preview|${scenario.id}`;
+
+    if (key === this.lastAvionicsKey) return;
+    this.lastAvionicsKey = key;
+
+    this.drawPfd(state, scenario);
+    this.drawRadar(state, scenario);
+    this.drawEcam(state, scenario);
+  }
+
+  private drawPfd(state: ClientGameState | null, scenario: AirportScenario): void {
+    const ctx = this.pfdCtx;
+    const w = 512;
+    const h = 256;
+
+    ctx.fillStyle = '#060c18';
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle glass grid border
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(4, 4, w - 8, h - 8);
+
+    // Top ICAO header
+    ctx.fillStyle = '#0f1d32';
+    ctx.fillRect(6, 6, w - 12, 42);
+    ctx.fillStyle = '#38bdf8';
+    ctx.font = '800 26px "Consolas", monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`PFD · ${scenario.code}`, 18, 28);
+
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = '700 20px "Consolas", monospace';
+    ctx.textAlign = 'right';
+    const roundText = state && state.phase !== 'lobby' ? `ROUND ${state.round}/7` : 'STANDBY CRUISE';
+    ctx.fillText(roundText, w - 18, 28);
+
+    // Left: Speed readout
+    const spd = state?.lastSpeed ?? 6;
+    ctx.fillStyle = '#0b1526';
+    ctx.fillRect(18, 64, 118, 126);
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(18, 64, 118, 126);
+    ctx.fillStyle = '#7dd3fc';
+    ctx.font = '700 18px "Consolas", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('SPD', 77, 86);
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '800 44px "Consolas", monospace';
+    ctx.fillText(String(spd), 77, 134);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '700 16px "Consolas", monospace';
+    ctx.fillText(`B${state?.blueAero ?? 4} / O${state?.orangeAero ?? 8}`, 77, 174);
+
+    // Center mini digital attitude box
+    const axis = state?.axis ?? 0;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(154, 64, 198, 126);
+    ctx.clip();
+    ctx.translate(253, 127);
+    ctx.rotate((axis * 16 * Math.PI) / 180);
+    ctx.fillStyle = '#0369a1';
+    ctx.fillRect(-140, -100, 280, 100);
+    ctx.fillStyle = '#7c2d12';
+    ctx.fillRect(-140, 0, 280, 100);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-140, -2, 280, 4);
+    ctx.restore();
+
+    // Mini wings reticle
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(212, 127);
+    ctx.lineTo(240, 127);
+    ctx.lineTo(246, 135);
+    ctx.moveTo(294, 127);
+    ctx.lineTo(266, 127);
+    ctx.lineTo(260, 135);
+    ctx.stroke();
+
+    ctx.strokeStyle = Math.abs(axis) >= 2 ? '#ef4444' : 'rgba(148, 163, 184, 0.5)';
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(154, 64, 198, 126);
+
+    // Right: Altitude tape
+    const alt = state && state.phase !== 'lobby' ? state.altitude : 6000;
+    ctx.fillStyle = '#0b1526';
+    ctx.fillRect(368, 64, 126, 126);
+    ctx.strokeStyle = 'rgba(34, 197, 94, 0.5)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(368, 64, 126, 126);
+    ctx.fillStyle = '#4ade80';
+    ctx.font = '700 18px "Consolas", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('ALT FT', 431, 86);
+    ctx.fillStyle = alt <= 1000 ? '#fbbf24' : '#f8fafc';
+    ctx.font = '800 38px "Consolas", monospace';
+    ctx.fillText(String(alt), 431, 134);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '700 16px "Consolas", monospace';
+    ctx.fillText(`AXIS ${axis > 0 ? `+${axis}` : axis}`, 431, 174);
+
+    // Bottom bar: Fuel / Wind status
+    ctx.fillStyle = '#0c1628';
+    ctx.fillRect(18, 202, w - 36, 38);
+    ctx.font = '700 19px "Consolas", monospace';
+    ctx.textAlign = 'left';
+
+    const wind = state?.currentWind ?? (scenario.modules.wind?.[0] ?? 0);
+    ctx.fillStyle = wind !== 0 ? '#fbbf24' : '#38bdf8';
+    ctx.fillText(
+      wind === 0 ? 'WIND CALM' : `XWIND ${wind > 0 ? `+${wind} R` : `${wind} L`}`,
+      28,
+      221
+    );
+
+    if (state?.fuel !== undefined && state.maxFuel) {
+      const pct = Math.max(0, Math.min(1, state.fuel / state.maxFuel));
+      ctx.fillStyle = pct < 0.25 ? '#f87171' : '#38bdf8';
+      ctx.textAlign = 'right';
+      ctx.fillText(`FUEL ${state.fuel}/${state.maxFuel}`, w - 28, 221);
+    } else if (scenario.modules.iceBrakes) {
+      ctx.fillStyle = '#7dd3fc';
+      ctx.textAlign = 'right';
+      ctx.fillText('ICE RWY (-1 BRK)', w - 28, 221);
+    } else {
+      ctx.fillStyle = '#4ade80';
+      ctx.textAlign = 'right';
+      ctx.fillText('ILS RWY 24L LOCK', w - 28, 221);
+    }
+
+    this.pfdTexture.needsUpdate = true;
+  }
+
+  private drawRadar(state: ClientGameState | null, scenario: AirportScenario): void {
+    const ctx = this.radarCtx;
+    const w = 512;
+    const h = 256;
+
+    ctx.fillStyle = '#040a10';
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.strokeStyle = 'rgba(34, 197, 94, 0.35)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(4, 4, w - 8, h - 8);
+
+    // Radar sweep arcs centered at bottom
+    const cx = w / 2;
+    const cy = h - 26;
+    ctx.strokeStyle = 'rgba(34, 197, 94, 0.22)';
+    ctx.lineWidth = 2;
+    for (const r of [64, 124, 184]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, Math.PI, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Approach corridor track line
+    const traffic = state?.approachTraffic ?? scenario.approachTraffic;
+    const pos = state?.approachPos ?? 0;
+    const total = Math.max(1, traffic.length);
+
+    ctx.fillStyle = '#4ade80';
+    ctx.font = '800 22px "Consolas", monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`ND APPROACH · ${scenario.code}`, 18, 26);
+
+    const remainingTiles = Math.max(0, total - 1 - pos);
+    ctx.fillStyle = remainingTiles === 0 ? '#fbbf24' : '#7dd3fc';
+    ctx.textAlign = 'right';
+    ctx.fillText(remainingTiles === 0 ? 'AT RUNWAY' : `${remainingTiles} TILES TO RWY`, w - 18, 26);
+
+    // Draw approach strip tiles across radar
+    const padX = 44;
+    const usableW = w - padX * 2;
+    const step = total > 1 ? usableW / (total - 1) : usableW;
+    const trackY = 148;
+
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(padX, trackY);
+    ctx.lineTo(w - padX, trackY);
+    ctx.stroke();
+
+    for (let i = 0; i < total; i++) {
+      const tx = padX + i * step;
+      const isAirport = i === total - 1;
+      const isHere = i === pos;
+      const count = traffic[i] ?? 0;
+
+      ctx.beginPath();
+      ctx.arc(tx, trackY, isAirport ? 12 : 8, 0, Math.PI * 2);
+      ctx.fillStyle = isHere ? '#38bdf8' : isAirport ? '#4ade80' : '#1e293b';
+      ctx.fill();
+      ctx.strokeStyle = isHere ? '#ffffff' : isAirport ? '#86efac' : '#475569';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      // Traffic blips above tile
+      if (count > 0 && i >= pos) {
+        for (let t = 0; t < count; t++) {
+          const bx = tx + (t - (count - 1) / 2) * 16;
+          const by = trackY - 34;
+          ctx.fillStyle = '#f87171';
+          ctx.beginPath();
+          ctx.moveTo(bx, by - 7);
+          ctx.lineTo(bx + 7, by);
+          ctx.lineTo(bx, by + 7);
+          ctx.lineTo(bx - 7, by);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.fillStyle = '#fca5a5';
+        ctx.font = '800 18px "Consolas", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(`×${count}`, tx, trackY - 56);
+      }
+
+      ctx.fillStyle = isAirport ? '#4ade80' : '#94a3b8';
+      ctx.font = '700 16px "Consolas", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(isAirport ? 'RWY' : String(i - pos >= 0 ? `+${i - pos}` : ''), tx, trackY + 26);
+    }
+
+    // Ownship marker below current tile
+    const shipX = padX + Math.min(pos, total - 1) * step;
+    ctx.fillStyle = '#fbbf24';
+    ctx.beginPath();
+    ctx.moveTo(shipX, trackY + 46);
+    ctx.lineTo(shipX - 10, trackY + 62);
+    ctx.lineTo(shipX + 10, trackY + 62);
+    ctx.closePath();
+    ctx.fill();
+
+    this.radarTexture.needsUpdate = true;
+  }
+
+  private drawEcam(state: ClientGameState | null, scenario: AirportScenario): void {
+    const ctx = this.ecamCtx;
+    const w = 512;
+    const h = 256;
+
+    ctx.fillStyle = '#060c18';
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.strokeStyle = 'rgba(249, 115, 22, 0.35)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(4, 4, w - 8, h - 8);
+
+    ctx.fillStyle = '#1b1410';
+    ctx.fillRect(6, 6, w - 12, 42);
+    ctx.fillStyle = '#fb923c';
+    ctx.font = '800 24px "Consolas", monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('ECAM · LANDING CHECKLIST', 18, 28);
+
+    const gearsCount = state ? state.gears.filter(Boolean).length : 0;
+    const flapsCount = state ? state.flaps.filter(Boolean).length : 0;
+    const brakesCount = state ? state.brakes.filter(Boolean).length : 0;
+    const coffee = state?.coffeeTokens ?? 0;
+    const rerolls = state?.rerollTokens ?? 0;
+
+    const rows: Array<[string, string, boolean]> = [
+      ['LANDING GEAR', `${gearsCount} / 3`, gearsCount === 3],
+      ['WING FLAPS', `${flapsCount} / 4`, flapsCount === 4],
+      ['AUTOBRAKES', `THR ${state?.brakeThreshold ?? 0}`, brakesCount === 3],
+      ['COFFEE / REROLL', `☕${coffee}  ↻${rerolls}`, coffee > 0 || rerolls > 0],
+    ];
+
+    rows.forEach(([label, val, done], i) => {
+      const y = 78 + i * 42;
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = '700 22px "Consolas", monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText(label, 24, y);
+
+      ctx.fillStyle = done ? '#4ade80' : '#fbbf24';
+      ctx.font = '800 24px "Consolas", monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText(val, w - 24, y);
+
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(22, y + 20);
+      ctx.lineTo(w - 22, y + 20);
+      ctx.stroke();
+    });
+
+    // Bottom status alert strip
+    let alertText = `${scenario.nameZh} · READY`;
+    let alertColor = '#4ade80';
+    if (state?.phase === 'lost') {
+      alertText = 'MASTER WARNING · CRASH';
+      alertColor = '#ef4444';
+    } else if (state?.phase === 'won') {
+      alertText = 'TOUCHDOWN COMPLETE · SAFE';
+      alertColor = '#4ade80';
+    } else if (state && Math.abs(state.axis) >= 2) {
+      alertText = 'CAUTION · BANK ANGLE';
+      alertColor = '#f87171';
+    } else if (state?.phase === 'placement') {
+      alertText = 'RADIO SILENCE ACTIVE';
+      alertColor = '#fbbf24';
+    }
+
+    ctx.fillStyle = alertColor;
+    ctx.font = '800 20px "Consolas", "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(alertText, w / 2, 236);
+
+    this.ecamTexture.needsUpdate = true;
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    for (const tex of this.textures) {
+      tex.dispose();
+    }
+    this.textures.length = 0;
+    this.diceFaceCache.clear();
+  }
+}
