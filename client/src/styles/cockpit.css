@@ -1,8 +1,8 @@
 :root {
   --bg-void: #07090b;
-  --ink-plate: rgba(11, 13, 16, 0.66);
-  --ink-plate-strong: rgba(9, 11, 14, 0.86);
-  --ink-plate-deep: rgba(6, 8, 10, 0.92);
+  --ink-plate: rgba(10, 13, 18, 0.84);
+  --ink-plate-strong: rgba(8, 11, 15, 0.92);
+  --ink-plate-deep: rgba(6, 8, 11, 0.96);
   --hairline: rgba(232, 228, 218, 0.18);
   --hairline-med: rgba(232, 228, 218, 0.3);
   --hairline-hi: rgba(232, 228, 218, 0.5);
@@ -143,42 +143,40 @@ select {
   pointer-events: auto;
 }
 
-/* Architectural Ink Plates (tight 2-4px corners, hairline borders, subtle shadow) */
+/* Architectural Ink Plates (tight 2-4px corners, hairline borders, zero GPU backdrop-filter stalls over WebGL) */
 .glass-bar {
   background: var(--ink-plate);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--hairline);
   border-radius: 3px;
-  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.48);
+  box-shadow:
+    inset 0 1px 0 rgba(232, 228, 218, 0.06),
+    0 6px 20px rgba(0, 0, 0, 0.5);
 }
 
 .glass-panel {
   background: var(--ink-plate);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--hairline);
   border-radius: 3px;
-  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.54);
+  box-shadow:
+    inset 0 1px 0 rgba(232, 228, 218, 0.07),
+    0 10px 28px rgba(0, 0, 0, 0.56);
 }
 
 .glass-chip {
-  background: rgba(11, 13, 16, 0.62);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background: rgba(10, 13, 18, 0.8);
   border: 1px solid var(--hairline);
   border-right: 2px solid var(--pilot);
   border-radius: 3px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
 }
 
 .bezel-card {
   background: var(--ink-plate-strong);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
   border: 1px solid var(--hairline);
   border-radius: 4px;
-  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.62);
+  box-shadow:
+    inset 0 1px 0 rgba(232, 228, 218, 0.08),
+    0 12px 34px rgba(0, 0, 0, 0.65);
 }
 
 /* ================== SHARED ATOMS ================== */
@@ -365,8 +363,7 @@ select {
   gap: 10px;
   padding: 8px 14px;
   border-radius: 3px;
-  background: rgba(24, 10, 9, 0.94);
-  backdrop-filter: blur(12px);
+  background: rgba(24, 10, 9, 0.95);
   border: 1px solid rgba(255, 90, 64, 0.65);
   border-left: 3px solid var(--danger);
   color: #ffe3de;
@@ -788,9 +785,7 @@ select {
   align-items: center;
   gap: 10px;
   padding: 5px 26px;
-  background: rgba(9, 11, 14, 0.68);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background: rgba(9, 12, 16, 0.84);
   border-bottom: 1px solid var(--hairline);
   color: var(--bone);
   font-size: 11.5px;
@@ -908,18 +903,18 @@ select {
   color: var(--bone-muted);
 }
 
-/* Camera Preset Switcher */
+/* Camera & Quality Switchers */
 .camera-switcher {
   display: inline-flex;
   align-items: center;
   gap: 2px;
   padding: 2px;
   border-radius: 2px;
-  background: rgba(6, 8, 10, 0.72);
+  background: rgba(6, 8, 10, 0.78);
   border: 1px solid var(--hairline);
 }
 .cam-btn {
-  padding: 2.5px 7px;
+  padding: 2.5px 6px;
   border-radius: 2px;
   border: none;
   background: transparent;
@@ -927,7 +922,7 @@ select {
   font-size: 11px;
   font-weight: 700;
   cursor: pointer;
-  transition: all 0.13s ease;
+  transition: all 0.12s ease;
 }
 .cam-btn:hover {
   color: var(--bone);
@@ -936,6 +931,21 @@ select {
   background: rgba(56, 189, 248, 0.24);
   color: #e0f2fe;
   box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.55);
+}
+.cam-btn.active-amber {
+  background: rgba(255, 179, 71, 0.22);
+  color: #ffedd5;
+  box-shadow: inset 0 0 0 1px rgba(255, 179, 71, 0.55);
+}
+.fps-pill {
+  padding: 1px 5px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--bone-muted);
+  border-left: 1px solid var(--hairline);
+  margin-left: 2px;
 }
 
 /* Optional On-Demand Radar Popover */
@@ -1095,8 +1105,7 @@ select {
   width: 266px;
   padding: 9px 11px;
   border-radius: 3px;
-  background: rgba(8, 10, 13, 0.93);
-  backdrop-filter: blur(12px);
+  background: rgba(8, 10, 14, 0.95);
   border: 1px solid var(--hairline-med);
   border-left: 3px solid var(--pilot);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.7);
@@ -1286,8 +1295,7 @@ select {
 .glass-ticker {
   padding: 4px 10px;
   border-radius: 2px;
-  background: rgba(9, 11, 14, 0.72);
-  backdrop-filter: blur(8px);
+  background: rgba(9, 12, 16, 0.84);
   border: 1px solid var(--hairline);
   border-right: 2px solid var(--bone-dim);
   font-size: 10.5px;
@@ -1490,8 +1498,7 @@ select {
   position: fixed;
   inset: 0;
   z-index: 80;
-  background: rgba(4, 6, 9, 0.62);
-  backdrop-filter: blur(5px);
+  background: rgba(4, 6, 9, 0.76);
   display: flex;
   align-items: center;
   justify-content: center;

@@ -13,6 +13,7 @@ import {
   Copy,
   Dices,
   Flame,
+  Gauge,
   Lock,
   LogOut,
   MessageSquare,
@@ -37,7 +38,8 @@ import {
   SLOT_DEFINITIONS,
 } from '../../../shared/engine';
 import type { ClientGameState, LegalPlacement, Role, SlotId } from '../../../shared/types';
-import type { CameraPreset, HoverSlotInfo } from '../three/CockpitScene';
+import type { CameraPreset, HoverSlotInfo, QualityPreset } from '../three/CockpitScene';
+import type { PerfInfo } from './CockpitViewport';
 import { DiceIcon } from './DiceIcon';
 import { FlightStrip } from './FlightStrip';
 import { DebriefModal, RerollModal } from './Modals';
@@ -49,10 +51,13 @@ interface CockpitScreenProps {
   legalPlacements: LegalPlacement[];
   hoverSlotInfo: HoverSlotInfo | null;
   cameraPreset: CameraPreset;
+  qualityPreset: QualityPreset;
+  perfInfo: PerfInfo | null;
   muted: boolean;
   onSelectDie: (dieId: string) => void;
   onAdjustCoffee: (step: -1 | 1) => void;
   onChangeCameraPreset: (preset: CameraPreset) => void;
+  onChangeQualityPreset: (preset: QualityPreset) => void;
   onToggleMute: () => void;
   onOpenRules: () => void;
   onSendChat: (text: string) => void;
@@ -74,6 +79,12 @@ const CAMERA_PRESETS: Array<{ id: CameraPreset; label: string; title: string }> 
   { id: 'cockpit', label: '全景', title: '驾驶舱全景视角' },
   { id: 'console', label: '仪表', title: '特写中控仪表与开关视角' },
   { id: 'windshield', label: '舷窗', title: '前向舷窗进近视角' },
+];
+
+const QUALITY_PRESETS: Array<{ id: QualityPreset; label: string; title: string }> = [
+  { id: 'fast', label: '流畅', title: '流畅模式：高帧率、关闭后处理与阴影' },
+  { id: 'balanced', label: '标准', title: '标准模式：画质与帧率均衡' },
+  { id: 'high', label: '极致', title: '极致模式：高分辨率与电影级后处理' },
 ];
 
 function isSlotDeployed(state: ClientGameState, slotId: SlotId): boolean {
@@ -166,10 +177,13 @@ export const CockpitScreen: React.FC<CockpitScreenProps> = ({
   legalPlacements,
   hoverSlotInfo,
   cameraPreset,
+  qualityPreset,
+  perfInfo,
   muted,
   onSelectDie,
   onAdjustCoffee,
   onChangeCameraPreset,
+  onChangeQualityPreset,
   onToggleMute,
   onOpenRules,
   onSendChat,
@@ -437,8 +451,33 @@ export const CockpitScreen: React.FC<CockpitScreenProps> = ({
           </button>
         </div>
 
-        {/* Top-Right Camera & Utility Controls */}
+        {/* Top-Right Camera, Quality & Utility Controls */}
         <div className="glass-bar hud-interactive hud-controls-tr">
+          <div className="camera-switcher" role="group" aria-label="画质切换">
+            <Gauge size={12} color="var(--amber)" style={{ marginLeft: 4, marginRight: 2 }} />
+            {QUALITY_PRESETS.map((q) => (
+              <button
+                key={q.id}
+                type="button"
+                className={`cam-btn ${qualityPreset === q.id ? 'active-amber' : ''}`}
+                onClick={() => onChangeQualityPreset(q.id)}
+                title={q.title}
+                data-quality-preset={q.id}
+              >
+                {q.label}
+              </button>
+            ))}
+            {perfInfo && (
+              <span
+                className="fps-pill"
+                data-testid="fps-indicator"
+                title={`GPU: ${perfInfo.rendererName || 'WebGL'} · 当前画质: ${perfInfo.quality}`}
+              >
+                {Math.round(perfInfo.fps)}
+              </span>
+            )}
+          </div>
+
           <div className="camera-switcher" role="group" aria-label="3D 视角切换">
             <Camera size={12} color="var(--bone-muted)" style={{ marginLeft: 4, marginRight: 2 }} />
             {CAMERA_PRESETS.map((p) => (

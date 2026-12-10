@@ -5,7 +5,14 @@ import {
   CockpitScene,
   type CameraPreset,
   type HoverSlotInfo,
+  type QualityPreset,
 } from '../three/CockpitScene';
+
+export interface PerfInfo {
+  fps: number;
+  quality: QualityPreset;
+  rendererName: string;
+}
 
 interface CockpitViewportProps {
   gameState: ClientGameState | null;
@@ -14,28 +21,33 @@ interface CockpitViewportProps {
   coffeeDelta: number;
   legalSlots: SlotId[];
   cameraPreset: CameraPreset;
+  qualityPreset: QualityPreset | null;
   lastSoundCue: SoundCueEvent | null;
   onSelectDie: (dieId: string) => void;
   onClickSlot: (slotId: SlotId) => void;
   onHoverSlot: (info: HoverSlotInfo | null) => void;
   onClickReroll: () => void;
+  onPerfInfo?: (info: PerfInfo) => void;
 }
 
-export const CockpitViewport: React.FC<CockpitViewportProps> = ({
+const CockpitViewportInner: React.FC<CockpitViewportProps> = ({
   gameState,
   previewScenarioId,
   selectedDieId,
   coffeeDelta,
   legalSlots,
   cameraPreset,
+  qualityPreset,
   lastSoundCue,
   onSelectDie,
   onClickSlot,
   onHoverSlot,
   onClickReroll,
+  onPerfInfo,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<CockpitScene | null>(null);
+  const initialQualityRef = useRef<QualityPreset | null>(qualityPreset);
   const [webglError, setWebglError] = useState<string | null>(null);
 
   // Keep latest callbacks in refs so CockpitScene mounts once and never recreates WebGL context
@@ -44,12 +56,14 @@ export const CockpitViewport: React.FC<CockpitViewportProps> = ({
     onClickSlot,
     onHoverSlot,
     onClickReroll,
+    onPerfInfo,
   });
   callbacksRef.current = {
     onSelectDie,
     onClickSlot,
     onHoverSlot,
     onClickReroll,
+    onPerfInfo,
   };
 
   useEffect(() => {
@@ -63,7 +77,11 @@ export const CockpitViewport: React.FC<CockpitViewportProps> = ({
         onClickSlot: (slotId) => callbacksRef.current.onClickSlot(slotId),
         onHoverSlot: (info) => callbacksRef.current.onHoverSlot(info),
         onClickReroll: () => callbacksRef.current.onClickReroll(),
+        onPerfInfo: (info) => callbacksRef.current.onPerfInfo?.(info),
       });
+      if (initialQualityRef.current !== null) {
+        instance.setQuality(initialQualityRef.current);
+      }
       sceneRef.current = instance;
       setWebglError(null);
     } catch (err) {
@@ -96,6 +114,13 @@ export const CockpitViewport: React.FC<CockpitViewportProps> = ({
     sceneRef.current?.setCameraPreset(cameraPreset);
   }, [cameraPreset]);
 
+  // Update quality preset when user explicitly selected/persisted one
+  useEffect(() => {
+    if (qualityPreset !== null) {
+      sceneRef.current?.setQuality(qualityPreset);
+    }
+  }, [qualityPreset]);
+
   // Trigger visual cues synced with game sound cues
   useEffect(() => {
     if (!lastSoundCue) return;
@@ -117,3 +142,5 @@ export const CockpitViewport: React.FC<CockpitViewportProps> = ({
     </div>
   );
 };
+
+export const CockpitViewport = React.memo(CockpitViewportInner);

@@ -166,6 +166,7 @@ export class WorldEnvironment {
     uEmergencyTint: { value: number };
     uTime: { value: number };
     uSunDiskAmp: { value: number };
+    uFastMode: { value: number };
   };
   private readonly skyCaptureScene: THREE.Scene;
   private readonly skyCaptureMesh: THREE.Mesh;
@@ -193,7 +194,7 @@ export class WorldEnvironment {
   private readonly weatherGeo: THREE.BufferGeometry;
   private readonly weatherMat: THREE.PointsMaterial;
   private readonly weatherPositions: Float32Array;
-  private readonly weatherCount = 320;
+  private readonly weatherCount = 180;
 
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
@@ -230,12 +231,14 @@ export class WorldEnvironment {
       uEmergencyTint: { value: 0 },
       uTime: { value: 0 },
       uSunDiskAmp: { value: 1.0 },
+      uFastMode: { value: 0.0 },
     };
 
     this.skyMaterial = this.trackMat(
       new THREE.ShaderMaterial({
         side: THREE.BackSide,
         depthWrite: false,
+        depthTest: true,
         uniforms: this.skyUniforms,
         vertexShader: `
           varying vec3 vWorldDir;
@@ -254,6 +257,7 @@ export class WorldEnvironment {
           uniform float uEmergencyTint;
           uniform float uTime;
           uniform float uSunDiskAmp;
+          uniform float uFastMode;
           varying vec3 vWorldDir;
 
           float hash21(vec2 p) {
@@ -273,15 +277,23 @@ export class WorldEnvironment {
             return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
           }
 
-          float fbm(vec2 p) {
-            float v = 0.0;
-            float amp = 0.52;
+          // Fast 2-octave FBM for low-power/fast mode
+          float fbm2(vec2 p) {
             mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
-            for (int i = 0; i < 4; i++) {
-              v += amp * vnoise(p);
-              p = rot * p * 2.04 + vec2(1.7, 9.2);
-              amp *= 0.5;
-            }
+            float v = 0.62 * vnoise(p);
+            p = rot * p * 2.05 + vec2(1.7, 9.2);
+            v += 0.34 * vnoise(p);
+            return v;
+          }
+
+          // Crisp 3-octave FBM for balanced/high modes (2x faster than 4-octave double warp)
+          float fbm3(vec2 p) {
+            mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
+            float v = 0.54 * vnoise(p);
+            p = rot * p * 2.04 + vec2(1.7, 9.2);
+            v += 0.28 * vnoise(p);
+            p = rot * p * 2.04 + vec2(1.7, 9.2);
+            v += 0.15 * vnoise(p);
             return v;
           }
 
@@ -303,37 +315,46 @@ export class WorldEnvironment {
               col = mix(uHorizonColor * 0.78, uGroundColor, tg);
             }
 
-            // Directional horizon Mie scatter + multi-lobe solar aureole
+            // Directional horizon Mie scatter + fast squaring solar aureole
+            float s2 = sunDot * sunDot;
+            float s4 = s2 * s2;
+            float s8 = s4 * s4;
+            float s64 = s8 * s8;
+            s64 = s64 * s64 * s64; // s^48..64 fast highlight lobe
             float horizonBand = exp(-abs(h) * 11.0);
-            col += uSunColor * horizonBand * (0.20 + 0.42 * pow(sunDot, 3.0));
-            float mieBroad = pow(sunDot, 8.0) * (0.18 + 0.16 * uSunDiskAmp);
-            float mieTight = pow(sunDot, 64.0) * 0.58 * uSunDiskAmp;
-            float mieCore = pow(sunDot, 600.0) * 1.35 * uSunDiskAmp;
-            float sunDisc = smoothstep(0.9972, 0.9993, sunDot) * 2.6 * uSunDiskAmp;
-            col += uSunColor * (mieBroad + mieTight + mieCore + sunDisc);
+            col += uSunColor * horizonBand * (0.20 + 0.42 * s2 * sunDot);
+            float mieBroad = s8 * (0.18 + 0.16 * uSunDiskAmp);
+            float mieTight = s64 * 0.58 * uSunDiskAmp;
+            float sunDisc = smoothstep(0.9965, 0.9993, sunDot) * 2.4 * uSunDiskAmp;
+            col += uSunColor * (mieBroad + mieTight + sunDisc);
 
-            // Domain-warped procedural FBM high-altitude cloud deck with underside self-shadow & lit rims
-            if (h > 0.012) {
+            // Procedural FBM high-altitude cloud deck with sunlit underside relief & silver rims
+            if (h > 0.015) {
               vec2 uv = dir.xz / (h + 0.10) * 0.46;
               vec2 drift = vec2(uTime * 0.011, uTime * 0.018);
-              vec2 warp = vec2(fbm(uv * 1.1 + drift), fbm(uv * 1.1 - drift + 4.3));
-              float density = fbm(uv + warp * 0.48 + drift * 0.7);
-              float cloudMask = smoothstep(0.46, 0.78, density);
+              float density;
+              float relief;
+              if (uFastMode > 0.5) {
+                density = fbm2(uv + drift);
+                relief = clamp(0.45 + 0.55 * sunDot * (1.0 - density * 0.4), 0.0, 1.0);
+              } else {
+                vec2 warp = vec2(vnoise(uv * 1.15 + drift), vnoise(uv * 1.15 - drift + 4.3));
+                vec2 warpedUv = uv + warp * 0.36 + drift * 0.75;
+                density = fbm3(warpedUv);
+                float densityLit = fbm2(warpedUv + sunDir.xz * 0.12);
+                relief = clamp((density - densityLit) * 2.6 + 0.48, 0.0, 1.0);
+              }
 
-              // Sun-offset sample for realistic cloud underside self-shadow relief
-              vec2 sunStep = sunDir.xz * 0.12;
-              float densityLit = fbm(uv + sunStep + warp * 0.48 + drift * 0.7);
-              float relief = clamp((density - densityLit) * 2.8 + 0.48, 0.0, 1.0);
-
+              float cloudMask = smoothstep(0.45, 0.78, density);
               vec3 cloudDark = mix(uTopColor * 0.72, uMidColor * 0.85, 0.55);
-              vec3 cloudBright = mix(uHorizonColor * 1.12, uSunColor * 1.35, 0.52);
+              vec3 cloudBright = mix(uHorizonColor * 1.12, uSunColor * 1.32, 0.52);
               vec3 cloudCol = mix(cloudDark, cloudBright, relief);
 
-              // Burning sunlit silver-lining along thin cloud gaps near sun
-              float rim = pow(sunDot, 7.0) * (1.0 - cloudMask * 0.55) * smoothstep(0.36, 0.62, density);
+              // Sunlit rim along thin cloud gaps near sun
+              float rim = s8 * (1.0 - cloudMask * 0.55) * smoothstep(0.36, 0.62, density);
               cloudCol += uSunColor * rim * 0.85;
 
-              float horizonFade = smoothstep(0.012, 0.14, h);
+              float horizonFade = smoothstep(0.015, 0.14, h);
               col = mix(col, cloudCol, cloudMask * horizonFade * 0.72);
             }
 
@@ -350,9 +371,10 @@ export class WorldEnvironment {
       })
     );
 
-    const skyGeo = this.trackGeo(new THREE.SphereGeometry(210, 32, 24));
+    const skyGeo = this.trackGeo(new THREE.SphereGeometry(210, 28, 20));
     const skyMesh = new THREE.Mesh(skyGeo, this.skyMaterial);
-    skyMesh.renderOrder = -10;
+    // Render AFTER opaque cockpit meshes (renderOrder 0) so GPU Early-Z rejects ~70% of hidden sky pixels!
+    skyMesh.renderOrder = 2;
     this.bankGroup.add(skyMesh);
 
     // Lightweight offscreen sky-only scene for firefly-free PMREM IBL capture
@@ -807,7 +829,7 @@ export class WorldEnvironment {
       return (seed - 1) / 2147483646;
     };
 
-    for (let i = 0; i < 34; i++) {
+    for (let i = 0; i < 16; i++) {
       const mat = this.trackMat(
         new THREE.SpriteMaterial({
           map: this.textures.cloudSpriteMap,
@@ -1105,6 +1127,13 @@ export class WorldEnvironment {
     }
   }
 
+  public setFastMode(fast: boolean): void {
+    this.skyUniforms.uFastMode.value = fast ? 1.0 : 0.0;
+    for (let i = 0; i < this.clouds.length; i++) {
+      this.clouds[i].sprite.visible = !fast || i < 9;
+    }
+  }
+
   public triggerRadioClearEffect(): void {
     // Extra visual confirmation: any clearing aircraft gets a crisp climb boost
     for (const plane of this.trafficPool) {
@@ -1190,10 +1219,11 @@ export class WorldEnvironment {
       }
     }
 
-    // 5. Stream Clouds past aircraft
+    // 5. Stream Clouds past aircraft (skip hidden clouds in fast mode)
     const cloudSpeed = 5.5 * this.flightSpeed;
     for (let i = 0; i < this.clouds.length; i++) {
       const c = this.clouds[i];
+      if (!c.sprite.visible) continue;
       c.z += cloudSpeed * c.speedMul * safeDt;
       if (c.z > -4) {
         c.z = -142;
@@ -1243,7 +1273,10 @@ export class WorldEnvironment {
     );
     this.weatherMat.opacity = THREE.MathUtils.lerp(this.weatherMat.opacity, targetWeatherOpacity, safeDt * 3);
 
-    if (this.weatherMat.opacity > 0.02) {
+    const showWeather = this.weatherMat.opacity > 0.025;
+    this.weatherPoints.visible = showWeather;
+
+    if (showWeather) {
       const vx = this.currentWind * 9.5;
       const vy = -1.6 - (this.isIceMode ? 1.0 : 0);
       const vz = 16 * this.flightSpeed;

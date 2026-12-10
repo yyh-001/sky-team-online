@@ -971,11 +971,14 @@ export class CockpitMesh {
     const redGuardMat = this.trackMat(
       new THREE.MeshPhysicalMaterial({
         color: '#dc2626',
-        roughness: 0.24,
-        metalness: 0.05,
-        transmission: 0.38,
+        emissive: '#7f1d1d',
+        emissiveIntensity: 0.25,
+        roughness: 0.16,
+        metalness: 0.08,
+        clearcoat: 0.9,
+        clearcoatRoughness: 0.1,
         transparent: true,
-        opacity: 0.78,
+        opacity: 0.62,
       })
     );
 
@@ -1169,17 +1172,18 @@ export class CockpitMesh {
     frontLip.position.set(0, 0.012, 0.19);
     this.diceTrayGroup.add(frontLip);
 
-    // Smoked translucent polycarbonate Radio Silence Divider between Pilot & Co-Pilot dice
+    // Smoked translucent polycarbonate Radio Silence Divider (clearcoat alpha — zero transmission double-render!)
     const dividerGlass = new THREE.Mesh(
       this.trackGeo(new THREE.BoxGeometry(0.024, 0.21, 0.35)),
       this.trackMat(
         new THREE.MeshPhysicalMaterial({
           color: '#0f172a',
-          roughness: 0.2,
-          metalness: 0.1,
-          transmission: 0.42,
+          roughness: 0.14,
+          metalness: 0.12,
+          clearcoat: 0.9,
+          clearcoatRoughness: 0.08,
           transparent: true,
-          opacity: 0.72,
+          opacity: 0.56,
         })
       )
     );

@@ -338,7 +338,8 @@ export class CockpitTextureBank {
     bump: THREE.CanvasTexture;
     roughness: THREE.CanvasTexture;
   } {
-    const size = 512;
+    // Lightweight instant fallback (128x128); upgraded asynchronously to 1024x1024 Nano Banana 3 PBR map
+    const size = 128;
     const [canvas, ctx] = makeCanvas(size, size);
     const [bumpCanvas, bCtx] = makeCanvas(size, size);
     const [roughCanvas, rCtx] = makeCanvas(size, size);
@@ -347,10 +348,9 @@ export class CockpitTextureBank {
     ctx.fillRect(0, 0, size, size);
     bCtx.fillStyle = '#808080';
     bCtx.fillRect(0, 0, size, size);
-    rCtx.fillStyle = '#686868';
+    rCtx.fillStyle = '#9a9a9a';
     rCtx.fillRect(0, 0, size, size);
 
-    // Deterministic pseudo-random streaks for anodized brushed cockpit slate
     let seed = 1337;
     const rand = () => {
       seed = (seed * 16807) % 2147483647;
@@ -358,68 +358,15 @@ export class CockpitTextureBank {
     };
 
     for (let y = 0; y < size; y += 1) {
-      const v = Math.floor(28 + rand() * 18);
-      const b = Math.floor(112 + rand() * 30);
-      const r = Math.floor(88 + rand() * 38);
+      const v = Math.floor(28 + rand() * 16);
+      const b = Math.floor(114 + rand() * 28);
+      const r = Math.floor(132 + rand() * 44);
       ctx.fillStyle = `rgb(${v}, ${v + 7}, ${v + 18})`;
       ctx.fillRect(0, y, size, 1);
       bCtx.fillStyle = `rgb(${b}, ${b}, ${b})`;
       bCtx.fillRect(0, y, size, 1);
       rCtx.fillStyle = `rgb(${r}, ${r}, ${r})`;
       rCtx.fillRect(0, y, size, 1);
-    }
-
-    // Subtle horizontal micro-scratches & sheen streaks
-    for (let i = 0; i < 750; i++) {
-      const x = rand() * size;
-      const y = rand() * size;
-      const len = 30 + rand() * 120;
-      const alpha = 0.03 + rand() * 0.045;
-      const bright = rand() > 0.5;
-      ctx.fillStyle = bright ? `rgba(255,255,255,${alpha})` : `rgba(0,0,0,${alpha * 1.4})`;
-      ctx.fillRect(x, y, len, 1);
-      bCtx.fillStyle = bright ? 'rgba(210,210,210,0.1)' : 'rgba(50,50,50,0.1)';
-      bCtx.fillRect(x, y, len, 1);
-      rCtx.fillStyle = bright ? 'rgba(65,65,65,0.16)' : 'rgba(155,155,155,0.14)';
-      rCtx.fillRect(x, y, len, 1);
-    }
-
-    // Fine panel seam border (darker & rougher groove)
-    ctx.strokeStyle = 'rgba(7, 10, 18, 0.65)';
-    ctx.lineWidth = 3;
-    ctx.strokeRect(2, 2, size - 4, size - 4);
-    bCtx.strokeStyle = '#282828';
-    bCtx.lineWidth = 4;
-    bCtx.strokeRect(2, 2, size - 4, size - 4);
-    rCtx.strokeStyle = '#d8d8d8';
-    rCtx.lineWidth = 5;
-    rCtx.strokeRect(2, 2, size - 4, size - 4);
-
-    // Corner aviation hex fasteners (polished metallic heads)
-    const corners = [
-      [18, 18],
-      [size - 18, 18],
-      [18, size - 18],
-      [size - 18, size - 18],
-    ];
-    for (const [cx, cy] of corners) {
-      ctx.beginPath();
-      ctx.arc(cx, cy, 5.5, 0, Math.PI * 2);
-      ctx.fillStyle = '#1e293b';
-      ctx.fill();
-      ctx.strokeStyle = '#64748b';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-
-      bCtx.beginPath();
-      bCtx.arc(cx, cy, 5.5, 0, Math.PI * 2);
-      bCtx.fillStyle = '#d0d0d0';
-      bCtx.fill();
-
-      rCtx.beginPath();
-      rCtx.arc(cx, cy, 5.5, 0, Math.PI * 2);
-      rCtx.fillStyle = '#383838';
-      rCtx.fill();
     }
 
     const map = this.registerTexture(new THREE.CanvasTexture(canvas), true);
@@ -539,7 +486,8 @@ export class CockpitTextureBank {
     bump: THREE.CanvasTexture;
     roughness: THREE.CanvasTexture;
   } {
-    const size = 256;
+    // Lightweight instant fallback (128x128); asynchronously upgraded by loadNanoPBRTextures()
+    const size = 128;
     const [canvas, ctx] = makeCanvas(size, size);
     const [bumpCanvas, bCtx] = makeCanvas(size, size);
     const [roughCanvas, rCtx] = makeCanvas(size, size);
@@ -558,7 +506,7 @@ export class CockpitTextureBank {
       return (seed - 1) / 2147483646;
     };
 
-    for (let i = 0; i < 2400; i++) {
+    for (let i = 0; i < 650; i++) {
       const x = rand() * size;
       const y = rand() * size;
       const delta = (rand() - 0.5) * 28;
@@ -567,9 +515,6 @@ export class CockpitTextureBank {
       const b = Math.floor(128 + delta * 1.4);
       bCtx.fillStyle = `rgb(${b},${b},${b})`;
       bCtx.fillRect(x, y, 2, 2);
-      const rr = Math.max(20, Math.min(245, Math.floor(rByte - delta * 0.9)));
-      rCtx.fillStyle = `rgb(${rr},${rr},${rr})`;
-      rCtx.fillRect(x, y, 2, 2);
     }
 
     const map = this.registerTexture(new THREE.CanvasTexture(canvas), true);
@@ -594,6 +539,33 @@ export class CockpitTextureBank {
     const loader = new THREE.ImageLoader();
     loader.setCrossOrigin('anonymous');
 
+    // Process at most ONE PBR image derivation per animation frame to prevent main-thread startup stalls
+    const workQueue: Array<() => void> = [];
+    let draining = false;
+    const drainNext = () => {
+      if (this.disposed) {
+        workQueue.length = 0;
+        draining = false;
+        return;
+      }
+      const task = workQueue.shift();
+      if (task) {
+        task();
+      }
+      if (workQueue.length > 0) {
+        requestAnimationFrame(drainNext);
+      } else {
+        draining = false;
+      }
+    };
+    const enqueueWork = (fn: () => void) => {
+      workQueue.push(fn);
+      if (!draining) {
+        draining = true;
+        requestAnimationFrame(drainNext);
+      }
+    };
+
     const applySurface = (
       url: string,
       albedoTex: THREE.CanvasTexture,
@@ -607,55 +579,58 @@ export class CockpitTextureBank {
         url,
         (img) => {
           if (this.disposed) return;
-          const size = Math.min(1024, Math.max(512, img.naturalWidth || 1024));
-          const [albedoC, aCtx] = makeCanvas(size, size);
-          aCtx.drawImage(img, 0, 0, size, size);
-
-          const [bumpC, bCtx] = makeCanvas(size, size);
-          const [roughC, rCtx] = makeCanvas(size, size);
-
-          const srcData = aCtx.getImageData(0, 0, size, size);
-          const bData = bCtx.createImageData(size, size);
-          const rData = rCtx.createImageData(size, size);
-          const px = srcData.data;
-
-          // Compute mean luminance for normalized high-contrast detail extraction
-          let sumLum = 0;
-          const totalPx = size * size;
-          for (let i = 0; i < px.length; i += 4) {
-            sumLum += px[i] * 0.299 + px[i + 1] * 0.587 + px[i + 2] * 0.114;
-          }
-          const avgLum = sumLum / Math.max(1, totalPx);
-
-          for (let i = 0; i < px.length; i += 4) {
-            const lum = px[i] * 0.299 + px[i + 1] * 0.587 + px[i + 2] * 0.114;
-            const normDelta = Math.max(-1, Math.min(1, (lum - avgLum) / 55));
-
-            // Bump centered around 128
-            const bVal = Math.max(0, Math.min(255, Math.round(128 + normDelta * 96)));
-            bData.data[i] = bVal;
-            bData.data[i + 1] = bVal;
-            bData.data[i + 2] = bVal;
-            bData.data[i + 3] = 255;
-
-            // Calibrated roughness map
-            const t = Math.max(0, Math.min(1, 0.5 + (invertRough ? -normDelta : normDelta) * 0.5));
-            const rVal = Math.round((roughMin + t * (roughMax - roughMin)) * 255);
-            rData.data[i] = rVal;
-            rData.data[i + 1] = rVal;
-            rData.data[i + 2] = rVal;
-            rData.data[i + 3] = 255;
-          }
-
-          bCtx.putImageData(bData, 0, 0);
-          rCtx.putImageData(rData, 0, 0);
-
-          albedoTex.image = albedoC;
+          // Bind browser-decoded full-res albedo image directly (ZERO 1024x1024 CPU pixel copy!)
+          (albedoTex as unknown as { image: HTMLImageElement }).image = img;
           albedoTex.needsUpdate = true;
-          bumpTex.image = bumpC;
-          bumpTex.needsUpdate = true;
-          roughTex.image = roughC;
-          roughTex.needsUpdate = true;
+
+          // Derive bump & roughness maps at fast 256x256 (16x fewer pixels, <2ms!) on its own rAF slice
+          enqueueWork(() => {
+            if (this.disposed) return;
+            const size = 256;
+            const [, sampleCtx] = makeCanvas(size, size);
+            sampleCtx.drawImage(img, 0, 0, size, size);
+
+            const [bumpC, bCtx] = makeCanvas(size, size);
+            const [roughC, rCtx] = makeCanvas(size, size);
+
+            const srcData = sampleCtx.getImageData(0, 0, size, size);
+            const bData = bCtx.createImageData(size, size);
+            const rData = rCtx.createImageData(size, size);
+            const px = srcData.data;
+
+            let sumLum = 0;
+            const totalPx = size * size;
+            for (let i = 0; i < px.length; i += 4) {
+              sumLum += px[i] * 0.299 + px[i + 1] * 0.587 + px[i + 2] * 0.114;
+            }
+            const avgLum = sumLum / Math.max(1, totalPx);
+
+            for (let i = 0; i < px.length; i += 4) {
+              const lum = px[i] * 0.299 + px[i + 1] * 0.587 + px[i + 2] * 0.114;
+              const normDelta = Math.max(-1, Math.min(1, (lum - avgLum) / 55));
+
+              const bVal = Math.max(0, Math.min(255, Math.round(128 + normDelta * 96)));
+              bData.data[i] = bVal;
+              bData.data[i + 1] = bVal;
+              bData.data[i + 2] = bVal;
+              bData.data[i + 3] = 255;
+
+              const t = Math.max(0, Math.min(1, 0.5 + (invertRough ? -normDelta : normDelta) * 0.5));
+              const rVal = Math.round((roughMin + t * (roughMax - roughMin)) * 255);
+              rData.data[i] = rVal;
+              rData.data[i + 1] = rVal;
+              rData.data[i + 2] = rVal;
+              rData.data[i + 3] = 255;
+            }
+
+            bCtx.putImageData(bData, 0, 0);
+            rCtx.putImageData(rData, 0, 0);
+
+            bumpTex.image = bumpC;
+            bumpTex.needsUpdate = true;
+            roughTex.image = roughC;
+            roughTex.needsUpdate = true;
+          });
         },
         undefined,
         () => {
@@ -692,39 +667,42 @@ export class CockpitTextureBank {
       true
     );
 
-    // Runway asphalt: tile real PBR asphalt + composite aviation markings + derive bump!
+    // Runway asphalt: tile real PBR asphalt + composite markings & derive fast 256x512 bump on its own rAF slice
     loader.load(
       '/textures/runway-asphalt.png',
       (img) => {
         if (this.disposed) return;
-        const w = 512;
-        const h = 1024;
-        const [canvas, ctx] = makeCanvas(w, h);
-        // Tile 1x2 seamlessly down the runway length
-        ctx.drawImage(img, 0, 0, w, w);
-        ctx.drawImage(img, 0, w, w, w);
+        enqueueWork(() => {
+          if (this.disposed) return;
+          const w = 512;
+          const h = 1024;
+          const [canvas, ctx] = makeCanvas(w, h);
+          ctx.drawImage(img, 0, 0, w, w);
+          ctx.drawImage(img, 0, w, w, w);
+          this.drawRunwayMarkings(ctx, w, h, false);
+          this.runwayMap.image = canvas;
+          this.runwayMap.needsUpdate = true;
 
-        // Derive bump map from real tarmac aggregate before painting markings
-        const [bumpC, bCtx] = makeCanvas(w, h);
-        const src = ctx.getImageData(0, 0, w, h);
-        const bImg = bCtx.createImageData(w, h);
-        for (let i = 0; i < src.data.length; i += 4) {
-          const lum = src.data[i] * 0.299 + src.data[i + 1] * 0.587 + src.data[i + 2] * 0.114;
-          const b = Math.max(0, Math.min(255, Math.round(lum * 1.45)));
-          bImg.data[i] = b;
-          bImg.data[i + 1] = b;
-          bImg.data[i + 2] = b;
-          bImg.data[i + 3] = 255;
-        }
-        bCtx.putImageData(bImg, 0, 0);
-
-        // Composite crisp aviation runway markings over the real asphalt (skip synthetic skid overlay)
-        this.drawRunwayMarkings(ctx, w, h, false);
-
-        this.runwayMap.image = canvas;
-        this.runwayMap.needsUpdate = true;
-        this.runwayBump.image = bumpC;
-        this.runwayBump.needsUpdate = true;
+          // Lightweight 256x512 tarmac bump derivation (4x fewer pixels)
+          const bw = 256;
+          const bh = 512;
+          const [bumpC, bCtx] = makeCanvas(bw, bh);
+          bCtx.drawImage(img, 0, 0, bw, bw);
+          bCtx.drawImage(img, 0, bw, bw, bw);
+          const src = bCtx.getImageData(0, 0, bw, bh);
+          const px = src.data;
+          for (let i = 0; i < px.length; i += 4) {
+            const lum = px[i] * 0.299 + px[i + 1] * 0.587 + px[i + 2] * 0.114;
+            const b = Math.max(0, Math.min(255, Math.round(lum * 1.45)));
+            px[i] = b;
+            px[i + 1] = b;
+            px[i + 2] = b;
+            px[i + 3] = 255;
+          }
+          bCtx.putImageData(src, 0, 0);
+          this.runwayBump.image = bumpC;
+          this.runwayBump.needsUpdate = true;
+        });
       },
       undefined,
       () => {

@@ -5,6 +5,7 @@ import {
   Check,
   Copy,
   Flame,
+  Gauge,
   LogOut,
   Plane,
   PlaneTakeoff,
@@ -22,12 +23,23 @@ import {
 import { AIRPORT_SCENARIOS, getScenarioById } from '../../../shared/airports';
 import type { AirportScenario, ClientGameState, Role } from '../../../shared/types';
 import type { ConnectionStatus } from '../hooks/useGameSocket';
+import type { QualityPreset } from '../three/CockpitScene';
+import type { PerfInfo } from './CockpitViewport';
+
+const QUALITY_PRESETS: Array<{ id: QualityPreset; label: string; title: string }> = [
+  { id: 'fast', label: '流畅', title: '流畅模式：高帧率、关闭后处理与阴影，适合核显/轻薄本' },
+  { id: 'balanced', label: '标准', title: '标准模式：画质与帧率均衡（默认）' },
+  { id: 'high', label: '极致', title: '极致模式：高分辨率与完整电影级后处理' },
+];
 
 interface LobbyScreenProps {
   status: ConnectionStatus;
   gameState: ClientGameState | null;
   previewScenarioId: string;
   onPreviewScenarioChange: (scenarioId: string) => void;
+  qualityPreset: QualityPreset;
+  perfInfo: PerfInfo | null;
+  onChangeQualityPreset: (preset: QualityPreset) => void;
   muted: boolean;
   onToggleMute: () => void;
   onOpenRules: () => void;
@@ -108,6 +120,9 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   gameState,
   previewScenarioId,
   onPreviewScenarioChange,
+  qualityPreset,
+  perfInfo,
+  onChangeQualityPreset,
   muted,
   onToggleMute,
   onOpenRules,
@@ -176,6 +191,31 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div className="camera-switcher" role="group" aria-label="画质切换">
+          <Gauge size={12} color="var(--amber)" style={{ marginLeft: 4, marginRight: 2 }} />
+          {QUALITY_PRESETS.map((q) => (
+            <button
+              key={q.id}
+              type="button"
+              className={`cam-btn ${qualityPreset === q.id ? 'active-amber' : ''}`}
+              onClick={() => onChangeQualityPreset(q.id)}
+              title={q.title}
+              data-quality-preset={q.id}
+            >
+              {q.label}
+            </button>
+          ))}
+          {perfInfo && (
+            <span
+              className="fps-pill"
+              data-testid="fps-indicator"
+              title={`GPU: ${perfInfo.rendererName || 'WebGL'} · 当前画质: ${perfInfo.quality}`}
+            >
+              {Math.round(perfInfo.fps)} FPS
+            </span>
+          )}
+        </div>
+
         <span className="conn-pill">
           <span
             className={`led ${

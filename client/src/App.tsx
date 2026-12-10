@@ -5,11 +5,25 @@ import { getLegalPlacements } from '../../shared/engine';
 import type { LegalPlacement, Role, SlotId } from '../../shared/types';
 import { soundEngine } from './audio/soundEngine';
 import { CockpitScreen } from './components/CockpitScreen';
-import { CockpitViewport } from './components/CockpitViewport';
+import { CockpitViewport, type PerfInfo } from './components/CockpitViewport';
 import { LobbyScreen } from './components/LobbyScreen';
 import { RulesModal } from './components/Modals';
 import { useGameSocket } from './hooks/useGameSocket';
-import type { CameraPreset, HoverSlotInfo } from './three/CockpitScene';
+import type { CameraPreset, HoverSlotInfo, QualityPreset } from './three/CockpitScene';
+
+const QUALITY_STORAGE_KEY = 'skyteam_quality_preset_v1';
+
+function loadSavedQuality(): QualityPreset | null {
+  try {
+    const raw = localStorage.getItem(QUALITY_STORAGE_KEY);
+    if (raw === 'fast' || raw === 'balanced' || raw === 'high') {
+      return raw;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
 
 export const App: React.FC = () => {
   const socket = useGameSocket();
@@ -18,6 +32,8 @@ export const App: React.FC = () => {
 
   const [previewScenarioId, setPreviewScenarioId] = useState<string>(DEFAULT_SCENARIO_ID);
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('cockpit');
+  const [qualityPreset, setQualityPreset] = useState<QualityPreset | null>(loadSavedQuality);
+  const [perfInfo, setPerfInfo] = useState<PerfInfo | null>(null);
   const [selectedDieId, setSelectedDieId] = useState<string | null>(null);
   const [coffeeDelta, setCoffeeDelta] = useState<number>(0);
   const [hoverSlotInfo, setHoverSlotInfo] = useState<HoverSlotInfo | null>(null);
@@ -95,6 +111,30 @@ export const App: React.FC = () => {
     [legalPlacements]
   );
 
+  const handleChangeQuality = useCallback((preset: QualityPreset) => {
+    setQualityPreset(preset);
+    setPerfInfo((prev) => (prev ? { ...prev, quality: preset } : prev));
+    try {
+      localStorage.setItem(QUALITY_STORAGE_KEY, preset);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const handlePerfInfo = useCallback((info: PerfInfo) => {
+    setPerfInfo((prev) => {
+      if (
+        prev &&
+        prev.quality === info.quality &&
+        prev.rendererName === info.rendererName &&
+        Math.abs(prev.fps - info.fps) < 2
+      ) {
+        return prev;
+      }
+      return info;
+    });
+  }, []);
+
   const handleToggleMute = useCallback(() => {
     const next = soundEngine.toggleMute();
     setMuted(next);
@@ -146,16 +186,33 @@ export const App: React.FC = () => {
     socket.initiateReroll();
   }, [gameState, socket]);
 
+  // Guard hover updates so React NEVER re-renders on sub-4px pointer jitter
   const handleHoverSlot = useCallback(
     (info: HoverSlotInfo | null) => {
       if (!inCockpit) {
-        setHoverSlotInfo(null);
+        setHoverSlotInfo((prev) => (prev === null ? prev : null));
         return;
       }
-      setHoverSlotInfo(info);
+      setHoverSlotInfo((prev) => {
+        if (info === null) {
+          return prev === null ? prev : null;
+        }
+        if (
+          prev !== null &&
+          prev.slotId === info.slotId &&
+          Math.abs(prev.screenX - info.screenX) <= 4 &&
+          Math.abs(prev.screenY - info.screenY) <= 4
+        ) {
+          return prev;
+        }
+        return info;
+      });
     },
     [inCockpit]
   );
+
+  // Reflect actual active quality (including software-GPU auto-start or adaptive stepdown)
+  const activeQuality: QualityPreset = perfInfo?.quality ?? qualityPreset ?? 'balanced';
 
   return (
     <>
@@ -167,11 +224,13 @@ export const App: React.FC = () => {
         coffeeDelta={coffeeDelta}
         legalSlots={legalSlots}
         cameraPreset={cameraPreset}
+        qualityPreset={qualityPreset}
         lastSoundCue={socket.lastSoundCue}
         onSelectDie={handleSelectDie}
         onClickSlot={handleClickSlot}
         onHoverSlot={handleHoverSlot}
         onClickReroll={handleClickReroll}
+        onPerfInfo={handlePerfInfo}
       />
 
       {socket.errorMessage && (
@@ -198,10 +257,13 @@ export const App: React.FC = () => {
           legalPlacements={legalPlacements}
           hoverSlotInfo={hoverSlotInfo}
           cameraPreset={cameraPreset}
+          qualityPreset={activeQuality}
+          perfInfo={perfInfo}
           muted={muted}
           onSelectDie={handleSelectDie}
           onAdjustCoffee={handleAdjustCoffee}
           onChangeCameraPreset={setCameraPreset}
+          onChangeQualityPreset={handleChangeQuality}
           onToggleMute={handleToggleMute}
           onOpenRules={() => setShowRules(true)}
           onSendChat={socket.sendChat}
@@ -217,6 +279,9 @@ export const App: React.FC = () => {
           gameState={gameState}
           previewScenarioId={previewScenarioId}
           onPreviewScenarioChange={setPreviewScenarioId}
+          qualityPreset={activeQuality}
+          perfInfo={perfInfo}
+          onChangeQualityPreset={handleChangeQuality}
           muted={muted}
           onToggleMute={handleToggleMute}
           onOpenRules={() => setShowRules(true)}

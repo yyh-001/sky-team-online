@@ -51,6 +51,8 @@ const TEMP_EULER = new THREE.Euler();
 const TEMP_LOCAL_QUAT = new THREE.Quaternion();
 const TEMP_EXTRA_QUAT = new THREE.Quaternion();
 const TEMP_UP = new THREE.Vector3();
+const X_AXIS = new THREE.Vector3(1, 0, 0);
+const ARC_SPIN_AXIS = new THREE.Vector3(0.4, 1, 0.3).normalize();
 
 export class DiceManager {
   public readonly root = new THREE.Group();
@@ -374,9 +376,10 @@ export class DiceManager {
     }
   }
 
-  public update(dt: number, elapsed: number): void {
+  public update(dt: number, elapsed: number): boolean {
     const safeDt = Math.min(dt, 0.05);
     const smooth = 1 - Math.exp(-safeDt / 0.085);
+    let anyMoving = false;
 
     // 1. Update Tray Dice (tumble roll, selection hover lift, coffee aura, face rotation)
     (['pilot', 'copilot'] as const).forEach((role) => {
@@ -395,7 +398,7 @@ export class DiceManager {
         TEMP_QUAT.copy(rig.baseQuat);
         if (rig.isSelected) {
           // Gently tilt selected die slightly toward viewer so pips look ultra crisp
-          TEMP_EXTRA_QUAT.setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.22);
+          TEMP_EXTRA_QUAT.setFromAxisAngle(X_AXIS, 0.22);
           TEMP_QUAT.multiply(TEMP_EXTRA_QUAT);
         }
         TEMP_QUAT.multiply(TEMP_LOCAL_QUAT);
@@ -411,6 +414,7 @@ export class DiceManager {
 
         // Apply tumbling roll bounce if active
         if (rig.rollTimer > 0) {
+          anyMoving = true;
           rig.rollTimer = Math.max(0, rig.rollTimer - safeDt);
           const progress = 1 - rig.rollTimer / rig.rollDuration; // 0..1
 
@@ -436,6 +440,9 @@ export class DiceManager {
           TEMP_EXTRA_QUAT.setFromAxisAngle(rig.rollSpinAxis, remSpin);
           rig.currentQuat.copy(TEMP_QUAT).multiply(TEMP_EXTRA_QUAT);
         } else {
+          if (rig.currentPos.distanceToSquared(TEMP_POS) > 0.00001) {
+            anyMoving = true;
+          }
           rig.currentPos.lerp(TEMP_POS, smooth);
           rig.currentQuat.slerp(TEMP_QUAT, smooth);
         }
@@ -484,6 +491,7 @@ export class DiceManager {
     // 2. Update Placed Dice flying smoothly along parabolic arcs into console sockets
     for (const rig of this.placedDice.values()) {
       if (rig.animTime < rig.animDuration) {
+        anyMoving = true;
         rig.animTime = Math.min(rig.animDuration, rig.animTime + safeDt);
         const t = rig.animTime / rig.animDuration;
         // Ease-out cubic for crisp magnetic snap into socket
@@ -494,13 +502,14 @@ export class DiceManager {
         rig.mesh.position.y += arcHeight;
 
         const spinLeft = (1 - ease) * Math.PI * 1.5;
-        TEMP_EXTRA_QUAT.setFromAxisAngle(new THREE.Vector3(0.4, 1, 0.3).normalize(), spinLeft);
+        TEMP_EXTRA_QUAT.setFromAxisAngle(ARC_SPIN_AXIS, spinLeft);
         rig.mesh.quaternion.copy(rig.endQuat).multiply(TEMP_EXTRA_QUAT);
       } else {
         rig.mesh.position.copy(rig.endPos);
         rig.mesh.quaternion.copy(rig.endQuat);
       }
     }
+    return anyMoving;
   }
 
   public dispose(): void {
